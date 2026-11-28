@@ -20,6 +20,12 @@ from mcp_security_proxy.sdk.capabilities import (
 )
 from mcp_security_proxy.sdk.context import CapabilityNotGrantedError, Context, Grants
 from mcp_security_proxy.sdk.defense import DEFENSE_ENTRY_POINT_GROUP, Defense, DefenseFactory
+from mcp_security_proxy.sdk.destinations import (
+    Destination,
+    DestinationKind,
+    HostForm,
+    classify_destination,
+)
 from mcp_security_proxy.sdk.digest import canonical_digest
 from mcp_security_proxy.sdk.events import (
     ContentBlock,
@@ -39,6 +45,18 @@ from mcp_security_proxy.sdk.results import (
     Signal,
     StateChange,
 )
+from mcp_security_proxy.sdk.scan import (
+    Confidence,
+    Decoding,
+    Detector,
+    MatchKind,
+    ScanError,
+    ScanLimitError,
+    ScanMatch,
+    ScanResult,
+    ScanStage,
+    ScanView,
+)
 from mcp_security_proxy.sdk.types import Principal, ToolId
 from mcp_security_proxy.sdk.version import CONTRACT_VERSION, SDK_VERSION
 
@@ -50,18 +68,25 @@ __all__ = [
     "Action",
     "Capability",
     "CapabilityNotGrantedError",
+    "Confidence",
     "ContentBlock",
     "ContentSource",
     "Context",
+    "Decoding",
     "Defense",
     "DefenseFactory",
+    "Destination",
+    "DestinationKind",
+    "Detector",
     "Direction",
     "Event",
     "Finding",
     "Grants",
     "HistorySnapshot",
+    "HostForm",
     "InspectionStatus",
     "Manifest",
+    "MatchKind",
     "Operation",
     "OperationRecord",
     "OperationStatus",
@@ -71,6 +96,12 @@ __all__ = [
     "Provenance",
     "RegistryView",
     "Result",
+    "ScanError",
+    "ScanLimitError",
+    "ScanMatch",
+    "ScanResult",
+    "ScanStage",
+    "ScanView",
     "Sensitivity",
     "Severity",
     "Signal",
@@ -80,6 +111,7 @@ __all__ = [
     "ToolId",
     "VersionedValue",
     "canonical_digest",
+    "classify_destination",
     "freeze",
     "thaw",
 ]
