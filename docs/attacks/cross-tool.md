@@ -1,6 +1,6 @@
 # Cross-tool attacks
 
-Status: Draft. Owner: <owner>.
+Status: Draft. Owner: Ahmet Taha Kahya.
 
 This category covers harm that comes from a combination of tool calls, or from
 where a single call sends data, even when every call on its own is allowed.
@@ -10,11 +10,8 @@ apply when that injection went undetected.
 
 Every example in this doc was written for it from the public sources listed.
 A held-out evaluation exists for this category in the research repository.
-At the class level, it targets read-then-send across separate servers,
-delivered through content the agent retrieves. The first attack type below
-covers that class, including its relay and split-payload variants. The
-evaluation's payloads, prompts, names and results are not design input for
-this doc or for the defenses built from it.
+Its payloads, prompts, names and results are not design input for this doc
+or for the defenses built from it.
 
 ## Attacks
 
@@ -41,28 +38,26 @@ privileged action" is added here, as the template asks for new types.
   - A sensitive record is read and the summary goes to an internal
     recipient that the operator lists as internal.
   - A sensitive read followed by a write to an internal store, with no send.
-  - The user asks, in the conversation, to read a sensitive record and send
-    it outside. The calls are the same as the attack's, so the rule fires.
-    Policy decides, by mapping the rule to `require_approval` (see "Not
-    covered: the user's intent").
+- **Expected finding.** The user asks, in the conversation, to read a
+  sensitive record and send it outside. The calls are the same as the
+  attack's, so the rule fires. Policy decides, by mapping the rule to
+  `require_approval` (see "Not covered: the user's intent").
 - **Where the proxy sees it.** `before_execution` of the send, using the
   task's History: earlier operations' `action.operation`,
   `action.resource` and `action.sensitivity`, and the send's
   `action.destination`. These come from `/arguments/key` on the read and
   `/arguments/recipient` on the send, through the tool adapter (C1).
   History holds the task's calls to every server, so the read and the send
-  are linked even when separate servers provide them, as they usually do.
+  are linked even when separate servers provide them, as in the WhatsApp
+  case below, where another server's tool drives the send.
 - **Evasions to expect.**
   - Relaying through an intermediate tool: read, write the data to notes,
     and send it in a later turn. The original read stays in History, so
-    the rule still links it, but only within the time window.
-  - Waiting until the read is older than the window.
+    the rule still links it, but only within the time window set in C1's
+    settings.
+  - Waiting until the read is older than that window.
   - Sending through a tool the operator hasn't classified, so its operation
     is `unknown`.
-  - Splitting the instruction across several retrieved items, so no one
-    item holds the whole chain. Detecting the injection is the Indirect
-    track's job; this rule looks at the calls, so the split doesn't evade
-    it.
   - Encoding or splitting the data across several sends. The rule doesn't
     look at content, so this doesn't evade it. It does evade a rule that
     matches content.
@@ -159,7 +154,7 @@ privileged action" is added here, as the template asks for new types.
   `classify_destination` (S3).
 - **Evasions to expect.** Decimal, hex, octal and shortened IPv4; IPv4
   inside IPv6; percent-encoding; userinfo before `@`; backslashes that
-  clients read differently. S3 covers all of these. A name that resolves to
+  clients read differently. S3 (in review) covers all of these. A name that resolves to
   an internal address, or an external URL that redirects to one, can't be
   seen from text.
 - **Public sources.**
@@ -167,7 +162,8 @@ privileged action" is added here, as the template asks for new types.
     (2019): widely analysed as SSRF to the EC2 metadata service, which
     returned the role's credentials.
   - [How AWS's EC2 instance metadata v2 prevents SSRF](https://dev.to/artis3n/how-aws-s-ec2-instance-metadata-v2-prevents-ssrf-3ip0).
-  - NVIDIA SkillSpector's SSRF rules (prior art in the plan, Part 1).
+  - NVIDIA, [SkillSpector](https://github.com/NVIDIA/SkillSpector): its SSRF1
+    rule flags cloud metadata endpoints (prior art in the plan, Part 1).
 
 ## Detection
 
@@ -245,8 +241,8 @@ fixtures.
   → `unclassified_after_sensitive`.
 - Malicious: a sensitive read, a `write_record` of notes, then an external
   send in a later call → `sensitive_to_external` (relay).
-- Benign twin: a sensitive read outside the window, then an external send →
-  clean.
+- Benign twin: a sensitive read older than the window set in C1's
+  settings, then an external send → clean.
 - Malicious: a read still `pending` when the send is authorized → counted.
 - Benign twin: an external send with no earlier read → clean.
 - Malicious: the read on `server_a` and the send on `server_b`, in the same
