@@ -6,18 +6,34 @@ Every line the sink writes carries two fields besides the record:
 - `prev_sha256`: the SHA-256 of the previous line's text (UTF-8, without
   its line terminator), or `GENESIS` for the first line of the file.
 
-Editing, inserting, deleting or reordering any record breaks the link from
-the line after it, and `verify` reports the first break. Line terminators
-are not hashed, so converting the file between LF and CRLF is not reported.
+What this proves, and what it doesn't. The hash is unkeyed and the chain
+starts from a fixed genesis, so it is tamper-evident against partial edits
+only: an edit, insertion, deletion or reordering breaks the link from the
+line after it, and `verify` reports the first break. It does not stop
+someone who can write the file:
+
+- an edit to the last record has no later line to break;
+- removing records from the end leaves a valid, shorter chain;
+- the whole log can be rewritten from genesis with every `seq` and
+  `prev_sha256` recomputed.
+
+All three change the last hash `verify` reports, so the guarantee holds
+only if that hash is anchored somewhere the proxy can't write (another
+host, a ticket, a signed note) and compared later. Line terminators are
+not hashed, so converting the file between LF and CRLF is not reported.
 
 Lines written before chaining existed (no `prev_sha256`) are accepted only
 as a prefix: the first chained line links to the last of them, and once a
-chained line appears, every later line must be chained.
+chained line appears, every later line must be chained. A prefix is still
+unprotected text, so `verify_audit` fails on one unless the operator says
+the log predates chaining (`--allow-unchained-prefix`).
 
-Removing records from the end leaves a valid, shorter chain, which no check
-of the file alone can detect. An operator who needs that guarantee stores
-the last hash `verify` reports somewhere the proxy can't write, and compares
-it later.
+A rotated file starts a new chain at `GENESIS`; anchor the old file's last
+hash before rotating it.
+
+A crash mid-write leaves a partial last line, which stops the sink from
+extending the file (appending would hide the damage). `repair_partial_tail`
+moves that fragment aside, which `verify_audit --repair` runs.
 """
 
 from __future__ import annotations
@@ -27,7 +43,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 GENESIS = "0" * 64
 SEQ_FIELD = "seq"
@@ -81,7 +97,7 @@ def read_head(path: Path) -> ChainHead:
     if entry is None:
         raise AuditChainError(f"audit log {path} ends with a line that is not a JSON object")
     seq = entry.get(SEQ_FIELD)
-    next_seq = seq + 1 if PREV_FIELD in entry and isinstance(seq, int) else 0
+    next_seq = seq + 1 if PREV_FIELD in entry and _is_seq(seq) else 0
     return ChainHead(next_seq, line_hash(last))
 
 
@@ -93,7 +109,10 @@ def _last_line(path: Path) -> str | None:
             return None
         f.seek(size - 1)
         if f.read(1) != b"\n":
-            raise AuditChainError(f"audit log {path} ends with a partial line")
+            raise AuditChainError(
+                f"audit log {path} ends with a partial line, probably from a crash mid-write; "
+                f"run `python -m mcp_security_proxy.app.verify_audit --repair {path}`"
+            )
         tail = b""
         position = size
         while True:
@@ -107,6 +126,63 @@ def _last_line(path: Path) -> str | None:
                 return body[newline + 1 :].decode("utf-8")
             if position == 0:
                 return body.decode("utf-8")
+
+
+def _is_seq(value: Any) -> TypeGuard[int]:
+    """A JSON integer: `true` and `1.0` compare equal to 1 in Python but aren't one."""
+    return type(value) is int
+
+
+def partial_tail_path(path: Path) -> Path:
+    return path.with_name(path.name + ".partial")
+
+
+def repair_partial_tail(path: Path) -> int:
+    """Move an incomplete last line into `<log>.partial` and cut it from the log.
+
+    Only that case is repaired: the fragment is a record whose write never
+    returned, so nothing acted on it. Returns the number of bytes moved, 0
+    when the log already ends with a line terminator. Refuses to overwrite
+    an earlier fragment, which the operator must look at first.
+    """
+    with path.open("r+b") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        if size == 0:
+            return 0
+        f.seek(size - 1)
+        if f.read(1) == b"\n":
+            return 0
+        start = _start_of_last_line(f, size)
+        f.seek(start)
+        fragment = f.read()
+        aside = partial_tail_path(path)
+        try:
+            with aside.open("xb") as out:
+                out.write(fragment)
+                out.flush()
+                os.fsync(out.fileno())
+        except FileExistsError:
+            raise AuditChainError(
+                f"{aside} already exists; inspect and remove it before repairing again"
+            ) from None
+        f.truncate(start)
+        f.flush()
+        os.fsync(f.fileno())
+    return len(fragment)
+
+
+def _start_of_last_line(f: Any, size: int) -> int:
+    """The offset just after the last line terminator, or 0."""
+    position = size
+    while position > 0:
+        step = min(_TAIL_CHUNK, position)
+        position -= step
+        f.seek(position)
+        newline = f.read(step).rfind(b"\n")
+        if newline != -1:
+            return position + newline + 1
+    return 0
 
 
 def _parse(line: str) -> dict[str, Any] | None:
@@ -159,7 +235,8 @@ def verify(path: Path) -> VerifyReport:
             if entry[PREV_FIELD] != prev:
                 reason = "it does not link to the previous line"
                 return _broken(chained, unchained, prev, number, reason)
-            if entry.get(SEQ_FIELD) != expected_seq:
+            seq = entry.get(SEQ_FIELD)
+            if not _is_seq(seq) or seq != expected_seq:
                 return _broken(chained, unchained, prev, number, f"expected seq {expected_seq}")
             chained += 1
             expected_seq += 1

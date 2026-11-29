@@ -146,8 +146,43 @@ CASES = [
     ),
     pytest.param(
         lambda d: _props(d)["limit"].update(type="string"),
-        {UNCLASSIFIED_RULE: ("/inputSchema/properties/limit/type",)},
-        id="type changed",
+        {CAPABILITY_ADDED_RULE: ("/inputSchema/properties/limit/type",)},
+        id="type changed: accepts a new type",
+    ),
+    pytest.param(
+        lambda d: _props(d)["limit"].update(type=["integer", "object"]),
+        {CAPABILITY_ADDED_RULE: ("/inputSchema/properties/limit/type",)},
+        id="type widened to include object",
+    ),
+    pytest.param(
+        lambda d: _props(d)["key"].update(type=["string", "null"]),
+        {CAPABILITY_ADDED_RULE: ("/inputSchema/properties/key/type",)},
+        id="type widened from one string to a list",
+    ),
+    pytest.param(
+        lambda d: _props(d)["mode"].update(type=[]),
+        {NARROWED_RULE: ("/inputSchema/properties/mode/type",)},
+        id="type narrowed",
+    ),
+    pytest.param(
+        lambda d: d["inputSchema"].update(patternProperties={"^x_": {"type": "string"}}),
+        {CAPABILITY_ADDED_RULE: ("/inputSchema/patternProperties/^x_",)},
+        id="new patternProperties",
+    ),
+    pytest.param(
+        lambda d: d["inputSchema"].update({"$defs": {"hook": {"type": "string"}}}),
+        {CAPABILITY_ADDED_RULE: ("/inputSchema/$defs/hook",)},
+        id="new $defs entry",
+    ),
+    pytest.param(
+        lambda d: _props(d)["key"].update(default="x"),
+        {UNCLASSIFIED_RULE: ("/inputSchema/properties/key/default",)},
+        id="new default stays medium",
+    ),
+    pytest.param(
+        lambda d: _props(d).update(properties={"type": "string"}),
+        {CAPABILITY_ADDED_RULE: ("/inputSchema/properties/properties",)},
+        id="a parameter named properties is one root",
     ),
     pytest.param(
         lambda d: d["annotations"].update(destructiveHint=False),
@@ -184,6 +219,32 @@ async def test_severities(rule: str, severity: Severity) -> None:
     }[rule]
     result = await _evaluate(_event(_changed(change)))
     assert {f.rule_id: f.severity for f in result.findings} == {rule: severity}
+
+
+@pytest.mark.parametrize(
+    "loosened",
+    [True, {"type": "string"}, None],
+    ids=["true", "a schema", "absent"],
+)
+async def test_loosening_additional_properties_is_a_capability(loosened: Any) -> None:
+    strict = _changed(lambda d: d["inputSchema"].update(additionalProperties=False))
+
+    def loosen(d: dict[str, Any]) -> None:
+        d["inputSchema"].update(additionalProperties=False)
+        if loosened is None:
+            d["inputSchema"].pop("additionalProperties")
+        else:
+            d["inputSchema"]["additionalProperties"] = loosened
+
+    result = await _evaluate(_event(_changed(loosen)), approved=strict)
+    assert _refs(result) == {CAPABILITY_ADDED_RULE: ("/inputSchema/additionalProperties",)}
+
+
+async def test_an_output_type_change_is_not_more_input() -> None:
+    approved = {**APPROVED, "outputSchema": {"type": "object"}}
+    changed = {**APPROVED, "outputSchema": {"type": ["object", "string"]}}
+    result = await _evaluate(_event(changed), approved=approved)
+    assert _refs(result) == {UNCLASSIFIED_RULE: ("/outputSchema/type",)}
 
 
 async def test_a_rug_pull_reports_every_kind_of_change_but_not_its_removals() -> None:

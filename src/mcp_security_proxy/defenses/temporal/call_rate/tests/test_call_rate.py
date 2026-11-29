@@ -219,3 +219,19 @@ async def test_rule_ids_are_namespaced_by_the_defense() -> None:
 def test_manifest_reads_only_history() -> None:
     assert MANIFEST.required_capabilities == {Capability.HISTORY}
     assert not MANIFEST.produced_signals
+
+
+class _Tripwire:
+    """An operation the count must never reach."""
+
+    @property
+    def started_at(self) -> datetime:
+        raise AssertionError("scanned past the window's edge")
+
+
+async def test_a_long_history_is_scanned_only_back_to_the_window() -> None:
+    event = _call()
+    now = event.timestamp
+    records: list[Any] = [_Tripwire(), *_ops(50_000, now, age_seconds=3600), *_ops(10, now)]
+    result = await _evaluate(event, records)
+    assert [f.rule_id for f in result.findings] == [EXCEEDED_RULE]

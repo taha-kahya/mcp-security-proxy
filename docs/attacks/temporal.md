@@ -89,11 +89,11 @@ check and may change there; this table is updated in the same MR.
 
 | Rule (planned id) | Attack | Evidence it uses | Severity | MR |
 | --- | --- | --- | --- | --- |
-| `temporal_call_rate.exceeded` *proposed* | Bursts | History: counted operations started within the window, pending included | high | T1 |
-| `temporal_definition_drift.capability_added` *proposed* | Rug pull | New property, a property newly required, a lost `readOnlyHint: true`, a new `destructiveHint: true` or `openWorldHint: true` | high | T2 |
-| `temporal_definition_drift.text_changed` *proposed* | Rug pull | `description`, `title` or a property description differs | medium | T2 |
-| `temporal_definition_drift.narrowed` *proposed* | Rug pull | Only removals or restrictions (a property removed, `enum` shortened) | low | T2 |
-| `temporal_definition_drift.unclassified` *proposed* | Rug pull | The version changed but none of the above explains it | medium | T2 |
+| `temporal_call_rate.exceeded` | Bursts | History: counted operations started within the window, pending included | high | T1 (merged) |
+| `temporal_definition_drift.capability_added` | Rug pull | New property (also a new `patternProperties`, `$defs` or `definitions` entry), a property newly required, a new `enum` value, a `type` that accepts a new type, `additionalProperties: false` loosened, a lost `readOnlyHint: true`, a `destructiveHint` or `openWorldHint` that no longer says false | high | T2 (merged) |
+| `temporal_definition_drift.text_changed` | Rug pull | `description`, `title` or a property description differs | medium | T2 (merged) |
+| `temporal_definition_drift.narrowed` | Rug pull | Only removals or restrictions (a property removed, `enum` or `type` shortened) | low | T2 (merged) |
+| `temporal_definition_drift.unclassified` | Rug pull | The version changed but none of the above explains it, for example a new or changed `default` | medium | T2 (merged) |
 
 - **Severity by what changed.** Gaining a way to carry or change data is the
   rug pull's purpose, so it is high. A reworded description may carry new
@@ -107,8 +107,8 @@ check and may change there; this table is updated in the same MR.
 - **Missing evidence.** T1 with an empty History is clean. T2 with no
   approved version yet (first sight) is clean: the first version is what
   Direct's rules inspect.
-- **Capabilities needed** that the SDK does not have yet: re-discovery on
-  `list_changed`, and the approved version of a definition, for T2. T1 needs
+- **Capabilities.** T2 added re-discovery on `list_changed` and the
+  approved version of a definition (`RegistryView.approved`). T1 needed
   nothing new: History records `started_at` and pending operations.
 
 ## Not covered

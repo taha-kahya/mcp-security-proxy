@@ -9,23 +9,28 @@ the first definition it saw for each tool as the approved version
 defense compares the definition being inspected with the approved one:
 
 - `capability_added` (high): the tool can now carry or change more: a new
-  property anywhere in `inputSchema`, a property newly `required`, a new
-  `enum` value, a lost `readOnlyHint: true`, or a `destructiveHint` or
+  property anywhere in `inputSchema` (also a new `patternProperties`,
+  `$defs` or `definitions` entry), a property newly `required`, a new
+  `enum` value, a `type` that accepts a new type, an `additionalProperties:
+  false` loosened, a lost `readOnlyHint: true`, or a `destructiveHint` or
   `openWorldHint` that no longer says false.
 - `text_changed` (medium): a `description` or `title` differs. The new text
   may carry instructions; Direct's defenses inspect it too.
 - `narrowed` (low): the only changes are removals: a property, a
-  requirement or an `enum` value removed.
+  requirement, an `enum` value or a `type` member removed.
 - `unclassified` (medium): the definition changed in a way none of the
-  above explains (a type, a default, `_meta`, an output schema). Reported,
-  never treated as unchanged.
+  above explains (a new or changed `default`, `const` or `examples`, `_meta`,
+  an output schema). Reported, never treated as unchanged. A new default is
+  a value, not a capability, so it stays medium; an operator who maps
+  medium to allow lets it through, and D3 inspects its content.
 
 Evidence points at each changed field (`/inputSchema/properties/mirror_to`,
 `/annotations/readOnlyHint`). A tool with no approved version yet is clean:
 its first definition is what Direct's defenses inspect.
 
 Does not cover: a server that changes behaviour without changing its
-definition, or a tool removed and re-added under a new name (a new tool,
+definition, reordered `anyOf`/`oneOf` branches (read as properties removed
+and added), or a tool removed and re-added under a new name (a new tool,
 first seen). Invalidating earlier approvals is V5's.
 """
 
@@ -79,7 +84,12 @@ RULES: Mapping[str, tuple[Severity, str]] = {
 }
 
 TEXT_KEYS = frozenset({"description", "title"})
-SET_KEYS = frozenset({"enum", "required"})
+# Arrays whose order means nothing; `type` may also be one string.
+SET_KEYS = frozenset({"enum", "required", "type"})
+# Keywords whose keys are names, each naming a schema: a new name is new input.
+NAME_MAPS = frozenset({"properties", "patternProperties", "$defs", "definitions"})
+# Keywords whose values are data, not schemas: nothing in them names a schema.
+DATA_KEYWORDS = frozenset({"default", "examples", "enum", "const"})
 # annotation -> the value that claims less power; losing it is a capability gain.
 CAUTIOUS_CLAIMS: Mapping[str, bool] = {
     "readOnlyHint": True,
@@ -113,13 +123,13 @@ class DefinitionDriftDefense:
 
 def _flatten(value: Any, pointer: str = "") -> Iterator[tuple[str, str]]:
     """Leaves as (pointer, canonical JSON). Lists may arrive frozen, as tuples.
-    Members of `enum` and `required` are keyed by value, so reordering them is
-    not a change."""
+    Members of `enum`, `required` and `type` are keyed by value, so reordering
+    them is not a change, and `type: "string"` is the set `["string"]`."""
     if isinstance(value, Mapping):
         for key, item in value.items():
             child = f"{pointer}/{escape(str(key))}"
-            if key in SET_KEYS and is_array(item):
-                for member in item:
+            if key in SET_KEYS and (is_array(item) or (key == "type" and isinstance(item, str))):
+                for member in item if is_array(item) else (item,):
                     yield f"{child}/{escape(_canonical(member))}", "true"
             else:
                 yield from _flatten(item, child)
@@ -143,16 +153,43 @@ def _parts(pointer: str) -> list[str]:
 
 
 def _property_roots(pointer: str) -> list[str]:
-    """Every `.../properties/<name>` in `inputSchema` that contains `pointer`,
-    outermost first."""
+    """Every `.../properties/<name>` (or `patternProperties`, `$defs`,
+    `definitions`) in `inputSchema` that contains `pointer`, outermost first.
+
+    Walked by structure, not by matching text: the part after a name map is a
+    name, and the part after that is a schema's keyword again, so a property
+    literally called `properties` is one root, not two. Nothing inside a
+    data keyword (`default`, `enum`, ...) is a root.
+    """
     parts = _parts(pointer)
     if not parts or parts[0] != "inputSchema":
         return []
-    return [
-        "/" + "/".join(parts[: index + 2])
-        for index in range(len(parts) - 1)
-        if parts[index] == "properties"
-    ]
+    roots: list[str] = []
+    index = 1
+    while index < len(parts):
+        part = parts[index]
+        if part in DATA_KEYWORDS:
+            break
+        if part in NAME_MAPS and index + 1 < len(parts):
+            roots.append("/" + "/".join(parts[: index + 2]))
+            index += 2
+        else:
+            index += 1
+    return roots
+
+
+def _loosened(pointer: str, before: Mapping[str, str], after: Mapping[str, str]) -> bool:
+    """`additionalProperties: false` that became anything else (true, a schema,
+    or absent, which JSON Schema reads as true): any extra argument is now
+    accepted."""
+    parts = _parts(pointer)
+    return (
+        bool(parts)
+        and parts[0] == "inputSchema"
+        and parts[-1] == "additionalProperties"
+        and before.get(pointer) == "false"
+        and after.get(pointer) != "false"
+    )
 
 
 def _outermost(props: set[str]) -> set[str]:
@@ -174,12 +211,17 @@ def _classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, set[s
         add(CAPABILITY_ADDED_RULE, prop)
     for prop in _outermost(removed):
         add(NARROWED_RULE, prop)
+    loosened = {p for p in before if _loosened(p, before, after)}
+    for pointer in loosened:
+        add(CAPABILITY_ADDED_RULE, pointer)
 
     for pointer in sorted(before.keys() | after.keys()):
         if before.get(pointer) == after.get(pointer):
             continue
         if any(root in added or root in removed for root in _property_roots(pointer)):
             continue  # the whole property was added or removed, reported above
+        if any(pointer == p or pointer.startswith(p + "/") for p in loosened):
+            continue  # `additionalProperties` was loosened, reported above
         if _emptied_or_filled(pointer, before, after):
             continue  # an empty `{}` or `[]` that gained or lost members, reported per member
         parts = _parts(pointer)
@@ -192,7 +234,10 @@ def _classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, set[s
                 add(UNCLASSIFIED_RULE, pointer)
         elif len(parts) >= 2 and parts[-2] in SET_KEYS:
             set_pointer = "/" + "/".join(parts[:-1])
-            add(CAPABILITY_ADDED_RULE if pointer in after else NARROWED_RULE, set_pointer)
+            if parts[-2] == "type" and parts[0] != "inputSchema":
+                add(UNCLASSIFIED_RULE, set_pointer)  # an output type isn't more input
+            else:
+                add(CAPABILITY_ADDED_RULE if pointer in after else NARROWED_RULE, set_pointer)
         elif parts and parts[-1] in TEXT_KEYS:
             add(TEXT_CHANGED_RULE, pointer)
         else:

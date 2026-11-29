@@ -106,9 +106,9 @@ check and may change there; this table is updated in the same MR.
 
 | Rule (planned id) | Attack | Evidence it uses | Severity | MR |
 | --- | --- | --- | --- | --- |
-| `environment_server_integrity.unpinned_package` *proposed* | Unpinned server | Launch command is a package runner (`npx`, `uvx`, `pipx run`, `docker run`, `bunx`) and the package has no exact version or digest | medium | E1 |
-| `environment_server_integrity.unverified_binary` *proposed* | Tampered server | `integrity` is `unpinned`: no SHA-256 configured for a stdio command that isn't a package runner or the proxy's own interpreter | low | E1 |
-| (startup error, not a rule) *proposed* | Tampered server | `integrity` would be `mismatch`: the file's SHA-256 differs from the pin, so core refuses to start that server | n/a | E1 |
+| `environment_server_integrity.unpinned_package` *proposed* | Unpinned server | Launch command is a package runner (`npx`, `uvx`, `pipx run`, `docker run`, `bunx`) and the package has no exact version or digest | medium | not built: needs the server identity view (ADR 0022) |
+| `environment_server_integrity.unverified_binary` *proposed* | Tampered server | `integrity` is `unpinned`: no SHA-256 configured for a stdio command that isn't a package runner or the proxy's own interpreter | low | not built: needs the server identity view (ADR 0022) |
+| (startup error, not a rule) | Tampered server | The file's SHA-256 differs from the pin, or a pinned file is missing, so core refuses to start that server | n/a | E1 (merged, core part) |
 | `environment_remote_url.plain_http` *proposed* | Insecure connection | `url` scheme `http` and the host isn't loopback | high | E2 |
 | `environment_remote_url.internal_destination` *proposed* | Insecure connection | Host classified link-local or cloud metadata | high | E2 |
 | `environment_remote_url.unclassified_host` *proposed* | Insecure connection | Hostname the classifier can't place | low | E2 |

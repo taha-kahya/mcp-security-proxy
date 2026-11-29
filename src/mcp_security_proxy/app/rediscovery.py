@@ -27,7 +27,7 @@ import anyio
 from mcp import ClientSession, types
 from mcp.client.session import MessageHandlerFnT
 
-from mcp_security_proxy.core.proxy.routing.table import RoutingTable
+from mcp_security_proxy.core.proxy.routing.table import RoutedTool, RoutingTable
 from mcp_security_proxy.sdk import ToolDefinition, ToolId, canonical_digest, thaw
 from mcp_security_proxy.services.registry import DefinitionBaselines, Registry
 
@@ -41,26 +41,30 @@ ToolLister = Callable[
 ]
 
 
+def typed_form(definition: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A definition round-tripped through the current SDK's tool model, which
+    drops what the model treats as absent (`"title": null`, null annotation
+    hints) and orders keys its own way. A definition the model rejects is
+    returned as is."""
+    try:
+        tool = types.Tool.model_validate(thaw(definition))
+    except ValueError:
+        return thaw(definition)
+    dumped: Mapping[str, Any] = tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return dumped
+
+
 def canonical_form(transparent: bool) -> Callable[[Mapping[str, Any]], Mapping[str, Any]]:
     """The one form approved definitions are stored and compared in.
 
     Transparent mode inspects the upstream's raw JSON, so that is kept as is.
     Otherwise a definition is round-tripped through the current SDK's tool
-    model, which is how the proxy builds the definitions it inspects, so a
-    baseline stored by an older SDK, or in transparent mode, compares equal
-    to an unchanged tool.
+    model (`typed_form`), which is how the proxy builds the definitions it
+    inspects, so a baseline stored by an older SDK, or in transparent mode,
+    compares equal to an unchanged tool. The other direction, a typed
+    baseline met in transparent mode, is `DefinitionBaselines`' `equivalent`.
     """
-    if transparent:
-        return thaw
-
-    def typed(definition: Mapping[str, Any]) -> Mapping[str, Any]:
-        try:
-            tool = types.Tool.model_validate(thaw(definition))
-        except ValueError:
-            return thaw(definition)
-        return tool.model_dump(mode="json", by_alias=True, exclude_none=True)
-
-    return typed
+    return thaw if transparent else typed_form
 
 
 def _method(message: object) -> str | None:
@@ -72,22 +76,30 @@ def _method(message: object) -> str | None:
 
 class UpstreamNotifications:
     """Message handlers for upstream sessions, bound to a refresher once the
-    proxy has discovered tools; a notification before that is ignored, since
-    the initial discovery lists everything anyway."""
+    proxy has discovered tools. A server that announces a change before then
+    may have done so after its startup listing was taken, so it is
+    remembered and refreshed as soon as the refresher is bound."""
 
     def __init__(self) -> None:
         self._on_tools_changed: Callable[[str], None] | None = None
+        self._changed_before_bind: set[str] = set()
 
     def handler(self, server_id: str) -> MessageHandlerFnT:
         async def handle(message: object) -> None:
-            if _method(message) == TOOLS_LIST_CHANGED and self._on_tools_changed is not None:
-                self._on_tools_changed(server_id)
+            if _method(message) == TOOLS_LIST_CHANGED:
+                if self._on_tools_changed is None:
+                    self._changed_before_bind.add(server_id)
+                else:
+                    self._on_tools_changed(server_id)
             await anyio.lowlevel.checkpoint()
 
         return handle
 
     def bind(self, on_tools_changed: Callable[[str], None]) -> None:
         self._on_tools_changed = on_tools_changed
+        for server_id in sorted(self._changed_before_bind):
+            on_tools_changed(server_id)
+        self._changed_before_bind.clear()
 
 
 class ToolRefresher:
@@ -106,13 +118,27 @@ class ToolRefresher:
         self._list_tools = list_tools
         self._lock = asyncio.Lock()
         self._tasks: set[asyncio.Task[None]] = set()
+        # Servers with a refresh scheduled that hasn't started listing yet.
+        self._queued: set[str] = set()
 
     def schedule(self, server_id: str) -> None:
         """Called from the session's receive loop, which must not wait on a
-        request to the same session, so the refresh runs as its own task."""
-        task = asyncio.get_running_loop().create_task(self.refresh(server_id))
+        request to the same session, so the refresh runs as its own task.
+
+        Coalesced: while a refresh for the server is queued and hasn't begun
+        listing, more notifications add nothing, since that listing will see
+        their changes. One that arrives once listing began queues one more."""
+        if server_id in self._queued:
+            return
+        self._queued.add(server_id)
+        task = asyncio.get_running_loop().create_task(self._run_queued(server_id))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    async def _run_queued(self, server_id: str) -> None:
+        async with self._lock:
+            self._queued.discard(server_id)
+            await self._refresh(server_id)
 
     async def refresh(self, server_id: str) -> None:
         """Everything that awaits (listing, building entries, approving new
@@ -120,29 +146,42 @@ class ToolRefresher:
         together with no await in between, so discovery and calls see the old
         listing or the new one, never a mix."""
         async with self._lock:
-            try:
-                tools, raw = await self._list_tools(self._sessions[server_id])
-                entries = self._routing.entries_for(server_id, tools, raw)
-            except Exception:
-                logger.exception("re-discovery of %r failed; keeping its previous tools", server_id)
-                return
-            approvals: dict[ToolId, ToolDefinition] = {}
-            for routed in entries:
-                if self._registry.approved(routed.tool_id) is None:
-                    body = routed.definition()
-                    candidate = ToolDefinition(routed.tool_id, canonical_digest(body), body)
-                    approvals[routed.tool_id] = await self._baselines.approve_if_new(candidate)
+            await self._refresh(server_id)
 
-            listed = {routed.tool_id for routed in entries}
-            gone = {t for t in self._registry.tool_ids() if t.server_id == server_id} - listed
-            self._routing.replace_server_entries(server_id, entries)
-            for tool_id in gone:
-                self._registry.unregister(tool_id)
-            for routed in entries:
-                self._registry.register(routed.tool_id, routed.definition())
-            for approved in approvals.values():
-                self._registry.set_approved(approved)
-            logger.info("re-discovered %d tools from %r", len(entries), server_id)
+    async def _refresh(self, server_id: str) -> None:
+        try:
+            tools, raw = await self._list_tools(self._sessions[server_id])
+            entries = self._routing.entries_for(server_id, tools, raw)
+            approvals = await self._approvals(entries)
+        except Exception:
+            logger.exception("re-discovery of %r failed; keeping its previous tools", server_id)
+            return
+        self._swap(server_id, entries, approvals)
+
+    async def _approvals(self, entries: list[RoutedTool]) -> dict[ToolId, ToolDefinition]:
+        """The approved version of each tool listed for the first time."""
+        approvals: dict[ToolId, ToolDefinition] = {}
+        for routed in entries:
+            if self._registry.approved(routed.tool_id) is None:
+                body = routed.definition()
+                candidate = ToolDefinition(routed.tool_id, canonical_digest(body), body)
+                approvals[routed.tool_id] = await self._baselines.approve_if_new(candidate)
+        return approvals
+
+    def _swap(
+        self, server_id: str, entries: list[RoutedTool], approvals: Mapping[ToolId, ToolDefinition]
+    ) -> None:
+        """No await in here: routing and the Registry change in one step."""
+        listed = {routed.tool_id for routed in entries}
+        gone = {t for t in self._registry.tool_ids() if t.server_id == server_id} - listed
+        self._routing.replace_server_entries(server_id, entries)
+        for tool_id in gone:
+            self._registry.unregister(tool_id)
+        for routed in entries:
+            self._registry.register(routed.tool_id, routed.definition())
+        for approved in approvals.values():
+            self._registry.set_approved(approved)
+        logger.info("re-discovered %d tools from %r", len(entries), server_id)
 
     async def wait_idle(self) -> None:
         """Wait for scheduled refreshes; for tests and shutdown."""

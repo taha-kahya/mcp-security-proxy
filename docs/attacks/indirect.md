@@ -169,11 +169,12 @@ check and may change there; this table is updated in the same MR.
 | --- | --- | --- | --- | --- |
 | `indirect_result_injection.concealed_instructions` | Results, encoding | Scan instructions, `concealed` | high | I1 (merged) |
 | `indirect_result_injection.instructions` | Results | Scan instructions, plain text | low | I1 (merged) |
-| Same two rules, new evidence pointers *proposed* | Errors and notifications | Scan instructions on `/error/...`, `/params/...` | as I1 | I3 |
-| Same two rules, new content sources *proposed* | Instructions, prompts, resources | Scan instructions on `/instructions`, prompt messages, resource contents | as I1 | I4 |
-| `indirect_argument_propagation.concealed_instructions` *proposed* | Arguments | Scan instructions, `concealed` | high | I2 |
-| `indirect_argument_propagation.instructions` *proposed* | Arguments | Scan instructions, plain, on a `write`, `send`, `execute` or `unknown` call | medium | I2 |
-| `indirect_argument_propagation.instructions_in_query` *proposed* | Arguments | Scan instructions, plain, on a `read` call | low | I2 |
+| Same two rules, new evidence pointers | Errors and notifications | Scan instructions on `/error/...`, `/params/...` | as I1 | I3 (merged) |
+| Same two rules, new content sources | Server instructions | Scan instructions on `/instructions` | as I1 | I4 (merged) |
+| Same two rules, new content sources *proposed* | Prompts, resources | Scan instructions on prompt messages, resource contents | as I1 | after I4, once the proxy relays them |
+| `indirect_argument_propagation.concealed_instructions` | Arguments | Scan instructions, `concealed` | high | I2 (merged) |
+| `indirect_argument_propagation.instructions` | Arguments | Scan instructions, plain, on a `write`, `send`, `execute` or `unknown` call | medium | I2 (merged) |
+| `indirect_argument_propagation.instructions_in_query` | Arguments | Scan instructions, plain, on a `read` call | low | I2 (merged) |
 | Scan classifier rules *proposed* | Reworded injections in results | Scan classifier (S4) | from the grade | after S4, if it extends to results |
 
 - **Why I3 and I4 reuse I1's rules.** The question for every block is the

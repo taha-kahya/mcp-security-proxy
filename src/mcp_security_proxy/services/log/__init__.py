@@ -4,6 +4,7 @@ from mcp_security_proxy.services.log.chain import (
     GENESIS,
     AuditChainError,
     VerifyReport,
+    repair_partial_tail,
 )
 from mcp_security_proxy.services.log.chain import verify as verify_chain
 from mcp_security_proxy.services.log.records import (
@@ -23,6 +24,7 @@ __all__ = [
     "GENESIS",
     "AuditChainError",
     "VerifyReport",
+    "repair_partial_tail",
     "verify_chain",
     "ArgumentDigest",
     "AuditRecord",

@@ -27,17 +27,26 @@ class DefinitionBaselines:
     """`normalize` maps a definition to the one canonical form that is stored
     and compared. It is applied to what is stored and, on every load, to what
     was stored before, so a change in how definitions are serialized (another
-    MCP SDK version, leaving transparent mode) isn't mistaken for drift."""
+    MCP SDK version, leaving transparent mode) isn't mistaken for drift.
+
+    `equivalent` is a lossier form, used only to recognize a baseline stored
+    in another form: when the stored and the current definition are equal in
+    it, they are one tool serialized two ways (a baseline stored in typed
+    mode, now met as raw JSON with explicit nulls in transparent mode), and
+    the current definition is approved. It must only drop what can't change
+    what a tool does, such as nulls the tool model treats as absent."""
 
     def __init__(
         self,
         state: StateStore,
         normalize: Callable[[Mapping[str, Any]], Mapping[str, Any]] = thaw,
         attempts: int = 5,
+        equivalent: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     ) -> None:
         self._state = state
         self._normalize = normalize
         self._attempts = attempts
+        self._equivalent = equivalent
 
     def canonical(self, definition: ToolDefinition) -> ToolDefinition:
         body = self._normalize(thaw(definition.definition))
@@ -55,7 +64,8 @@ class DefinitionBaselines:
         for _ in range(self._attempts):
             stored = await self._state.read(SCOPE, key)
             if stored.value is not None:
-                return self._definition(definition.tool_id, stored.value)
+                approved = self._definition(definition.tool_id, stored.value)
+                return current if self._same_tool(approved, current) else approved
             # Absent, or forgotten (the store has no delete, so forgetting writes None).
             value = {"version": current.version, "definition": thaw(current.definition)}
             result = await self._state.compare_and_set(SCOPE, key, stored.version, value)
@@ -79,6 +89,11 @@ class DefinitionBaselines:
             if not result.applied:
                 raise RuntimeError("approved definitions changed while forgetting them; retry")
         return [change.key for change in changes]
+
+    def _same_tool(self, approved: ToolDefinition, current: ToolDefinition) -> bool:
+        if approved.version == current.version or self._equivalent is None:
+            return False
+        return self._equivalent(approved.definition) == self._equivalent(current.definition)
 
     def _definition(self, tool_id: ToolId, value: Any) -> ToolDefinition:
         body = self._normalize(thaw(value["definition"]))

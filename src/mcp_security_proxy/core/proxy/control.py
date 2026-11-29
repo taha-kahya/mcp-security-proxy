@@ -154,6 +154,11 @@ class ProxyControl:
         visible: list[RoutedTool] = []
         hidden: list[RoutedTool] = []
         redacted: dict[str, Mapping[str, Any]] = {}
+        # Each routed tool is paired with its definition before the first
+        # await. Re-discovery swaps routing and the Registry with no await in
+        # between, so every pair comes from one listing, and the tool exposed
+        # is the one whose definition is inspected below (keep it so: an
+        # await before this loop ends would let a refresh split a pair).
         discoverable: list[tuple[RoutedTool, ToolDefinition]] = []
         for routed in tools:
             if not policy.can_discover(routed.tool_id):

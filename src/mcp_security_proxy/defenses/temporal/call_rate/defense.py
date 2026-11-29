@@ -14,6 +14,11 @@ default, because an unknown tool may write or send.
 
 `call_budget` caps the whole task; this adds a time window. Both can run.
 
+Operations are counted newest first, stopping at the first one older than
+the window, which relies on History keeping them in reservation order. A
+wall clock stepped backwards can end the count early; it is the proxy's
+clock, not one a server or agent controls.
+
 Does not cover: rates across tasks, principals or sessions (a core limit, if
 needed), slow abuse paced just under the rate (`call_budget` and the
 Cross-tool rules), or reads, which aren't counted unless the operator adds
@@ -85,13 +90,15 @@ class CallRateDefense:
         if event.action is None or not self._counts(event.action.operation):
             return Result.not_applicable()
         since = event.timestamp - timedelta(seconds=self._settings.window_seconds)
-        used = sum(
-            1
-            for record in context.history.operations
-            if record.status in _COUNTED_STATUSES
-            and record.started_at > since
-            and self._counts(record.action.operation)
-        )
+        used = 0
+        # History lists operations in the order they were reserved, so the
+        # scan walks back from the newest and stops at the window's edge: a
+        # long session costs what its window holds, not its whole history.
+        for record in reversed(context.history.operations):
+            if record.started_at <= since:
+                break
+            if record.status in _COUNTED_STATUSES and self._counts(record.action.operation):
+                used += 1
         if used < self._settings.max_operations:
             return Result.completed()
         reason = (

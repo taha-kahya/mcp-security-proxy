@@ -8,6 +8,7 @@ could not be recorded.
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Protocol
 
@@ -32,7 +33,7 @@ class JsonlAuditSink:
     """Append-only JSON Lines file, one record per line, hash-chained.
 
     Writes are serialized so concurrent records never interleave, and each one
-    is flushed before `write` returns. Each line links to the one before it
+    is flushed and fsynced before `write` returns. Each line links to the one before it
     (`services.log.chain`), and a sink continues the chain of the file it
     opens. Use `create` to construct one: it checks the file is writable and
     can be extended at startup rather than on the first call.
@@ -77,3 +78,5 @@ class JsonlAuditSink:
         with self._path.open("a", encoding="utf-8", newline="\n") as f:
             f.write(line)
             f.flush()
+            # The record must be on disk before the call it allows proceeds.
+            os.fsync(f.fileno())

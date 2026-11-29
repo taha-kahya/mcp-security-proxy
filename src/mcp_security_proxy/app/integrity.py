@@ -5,8 +5,14 @@ the server's config entry. At startup the proxy resolves `command` to a
 file (an absolute or relative path, or the first match on `PATH`), hashes
 it, and refuses to start if the hash differs or the file can't be found:
 a pin means "only this", so a mismatch is never left to policy. The proxy
-then launches the exact file it hashed, so a different file earlier on
-`PATH` can't be swapped in between the check and the launch.
+then launches the path it hashed rather than looking `command` up again,
+so a different file earlier on `PATH` can't be swapped in.
+
+The hash and the launch are two steps on a path, not on one open file. A
+process that can write the file, its directory, or a symlink along the path
+can swap it between the check and the launch and defeat the pin. So keep
+pinned files and every directory above them writable only by the operator
+(the server admission runbook says the same).
 
 The pin covers the file `command` names, nothing it loads. For an
 interpreter (`python -m server`) or a package runner (`npx some-server`) it

@@ -37,7 +37,7 @@ from mcp_security_proxy.core.proxy.codec.jsonrpc import (
     withheld_error,
     withheld_result,
 )
-from mcp_security_proxy.core.proxy.control import CallAuthorization, ProxyControl
+from mcp_security_proxy.core.proxy.control import CallAuthorization, Discovery, ProxyControl
 from mcp_security_proxy.core.proxy.routing.correlation import (
     CorrelationTracker,
     new_correlation_id,
@@ -53,8 +53,10 @@ logger = logging.getLogger(__name__)
 _OUTCOME_UNCERTAIN_ERROR_CODES = frozenset({types.CONNECTION_CLOSED, types.REQUEST_TIMEOUT})
 
 
-_REDACTED_WIRE: ContextVar[Mapping[str, Mapping[str, Any]]] = ContextVar(
-    "redacted_wire", default=MappingProxyType({})
+# external name -> the wire JSON this request's `tools/list` may send: taken
+# from the same snapshot that was inspected, redactions applied (D5).
+_LISTED_WIRE: ContextVar[Mapping[str, Mapping[str, Any]]] = ContextVar(
+    "listed_wire", default=MappingProxyType({})
 )
 
 
@@ -104,9 +106,11 @@ class ProxyOrchestrator:
             async with self._control.serialized(principal):
                 discovery = await self._control.discover(principal, self._routing.entries())
         await self._record_or_refuse(discovery_record(principal, discovery))
-        # Transparent mode serializes the wire JSON; this request's redactions
-        # (D5) must replace it too. The middleware runs in this same context.
-        _REDACTED_WIRE.set(MappingProxyType(dict(discovery.redacted)))
+        # Transparent mode serializes the wire JSON. It is taken from the
+        # inspected snapshot now, not re-read from routing later, so a refresh
+        # landing before the middleware runs can't swap in uninspected JSON.
+        # The middleware runs in this same context.
+        _LISTED_WIRE.set(MappingProxyType(_wire_of(discovery)))
         return [self._exposed(routed, discovery.redacted) for routed in discovery.visible]
 
     @staticmethod
@@ -116,13 +120,12 @@ class ProxyOrchestrator:
             return routed.external_tool()
         return types.Tool.model_validate({**definition, "name": routed.external_name})
 
-    def wire_definition(self, external_name: str) -> Mapping[str, Any] | None:
-        """The upstream's own JSON for an advertised tool, when captured, with
-        this request's redactions applied."""
-        routed = self._routing.find(external_name)
-        if routed is None or routed.external_wire() is None:
-            return None
-        return _REDACTED_WIRE.get().get(external_name, routed.external_wire())
+    @staticmethod
+    def wire_definition(external_name: str) -> Mapping[str, Any] | None:
+        """The upstream's own JSON for a tool this request's `tools/list`
+        advertised, as inspected, with its redactions applied; None when not
+        captured."""
+        return _LISTED_WIRE.get().get(external_name)
 
     async def call_tool(
         self,
@@ -301,7 +304,9 @@ class _ProgressRelay:
     relays updates in order. The numbers carry no text and are always relayed;
     a message whose inspection or audit record fails is dropped, never relayed
     uninspected. `aclose` waits (briefly) for queued updates, so they reach the
-    agent before the call's result.
+    agent before the call's result; an update that arrives after `aclose`
+    began is dropped, since the result is already on its way and no worker
+    would be closed again.
     """
 
     DRAIN_SECONDS = 5.0
@@ -315,8 +320,12 @@ class _ProgressRelay:
         self._forward = forward
         self._queue: asyncio.Queue[tuple[float, float | None, str | None] | None] = asyncio.Queue()
         self._worker: asyncio.Task[None] | None = None
+        self._closed = False
 
     async def __call__(self, progress: float, total: float | None, message: str | None) -> None:
+        if self._closed:
+            logger.debug("dropping a progress update that arrived after the call ended")
+            return
         if self._worker is None:
             self._worker = asyncio.get_running_loop().create_task(self._run())
         self._queue.put_nowait((progress, total, message))
@@ -338,6 +347,7 @@ class _ProgressRelay:
                 logger.exception("failed to relay a progress update")
 
     async def aclose(self) -> None:
+        self._closed = True
         if self._worker is None:
             return
         self._queue.put_nowait(None)
@@ -346,6 +356,15 @@ class _ProgressRelay:
         except TimeoutError:
             logger.warning("progress updates still being inspected; no longer relaying them")
             self._worker.cancel()
+
+
+def _wire_of(discovery: Discovery) -> dict[str, Mapping[str, Any]]:
+    wire: dict[str, Mapping[str, Any]] = {}
+    for routed in discovery.visible:
+        raw = routed.external_wire()
+        if raw is not None:
+            wire[routed.external_name] = discovery.redacted.get(routed.external_name, raw)
+    return wire
 
 
 @contextmanager

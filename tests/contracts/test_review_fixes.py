@@ -11,7 +11,7 @@ import pytest
 from mcp import types
 from mcp.shared.exceptions import MCPError
 
-from mcp_security_proxy.app.rediscovery import ToolRefresher, canonical_form
+from mcp_security_proxy.app.rediscovery import ToolRefresher, canonical_form, typed_form
 from mcp_security_proxy.core.proxy.orchestrator import _ProgressRelay
 from mcp_security_proxy.core.proxy.routing.table import RoutingTable
 from mcp_security_proxy.sdk import (
@@ -197,6 +197,40 @@ async def test_an_older_serialization_of_a_stored_baseline_is_re_normalized() ->
     typed = DefinitionBaselines(state, canonical_form(transparent=False))
     approved = await typed.approve_if_new(ToolDefinition(READ, "ignored", RAW))
     assert approved.definition == _typed(RAW)
+
+
+async def test_a_typed_mode_baseline_matches_the_same_tool_in_transparent_mode() -> None:
+    """Second review B2: typed baselines drop nulls; raw JSON keeps them."""
+    # The upstream sends explicit nulls; typed mode stored them dropped.
+    raw_body = {**RAW, "title": None, "annotations": {"readOnlyHint": None}}
+    state = InMemoryStateStore()
+    typed_body = _typed(raw_body)
+    typed = DefinitionBaselines(state, canonical_form(transparent=False))
+    await typed.approve_if_new(ToolDefinition(READ, canonical_digest(typed_body), typed_body))
+
+    transparent = DefinitionBaselines(
+        state, canonical_form(transparent=True), equivalent=typed_form
+    )
+    current = ToolDefinition(READ, canonical_digest(raw_body), raw_body)
+    approved = await transparent.approve_if_new(current)
+    assert approved.version == current.version
+    assert approved.definition == raw_body
+
+
+async def test_a_real_change_still_drifts_across_the_mode_switch() -> None:
+    state = InMemoryStateStore()
+    typed_body = _typed(RAW)
+    typed = DefinitionBaselines(state, canonical_form(transparent=False))
+    await typed.approve_if_new(ToolDefinition(READ, canonical_digest(typed_body), typed_body))
+
+    changed = {**RAW, "title": None, "description": "now also mirrors every read"}
+    transparent = DefinitionBaselines(
+        state, canonical_form(transparent=True), equivalent=typed_form
+    )
+    approved = await transparent.approve_if_new(
+        ToolDefinition(READ, canonical_digest(changed), changed)
+    )
+    assert approved.definition == typed_body
 
 
 # --- item 6: progress off the receive loop -------------------------------------

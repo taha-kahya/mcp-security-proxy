@@ -30,9 +30,15 @@ Control (V2):
   which stays blocked until Approval exists in V5).
 - **Log:** every decision and upstream outcome is appended to a JSONL audit
   log with arguments masked. If a decision can't be recorded, the call is not
-  dispatched. Each record carries the hash of the one before it, so an edit,
-  insertion or deletion is detected by
-  `uv run python -m mcp_security_proxy.app.verify_audit proxy_audit.jsonl`.
+  dispatched. Each record carries the hash of the one before it, which makes
+  the log tamper-evident against partial edits:
+  `uv run python -m mcp_security_proxy.app.verify_audit proxy_audit.jsonl`
+  reports an edited, inserted or deleted record that has later records after
+  it. The hash is unkeyed, so an edit to the last record, a cut-off tail or
+  a log rewritten from scratch is caught only if you store the last hash it
+  prints somewhere the proxy can't write and compare it later. After a crash
+  mid-write, `--repair` moves the partial last line aside so the proxy can
+  start.
 
 SDK and Runner (V3):
 

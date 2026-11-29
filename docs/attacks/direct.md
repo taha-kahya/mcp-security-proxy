@@ -209,17 +209,17 @@ check and may change there; this table is updated in the same MR.
 | `direct_hidden_metadata.encoded_text` | Hidden instructions | Scan hidden | medium | D2 (merged) |
 | `direct_hidden_metadata.padding` | Hidden instructions | Scan hidden | medium | D2 (merged) |
 | `direct_hidden_metadata.data_uri` | Hidden instructions | Scan hidden | low | D2 (merged) |
-| `direct_definition_classifier.{critical,high,medium}` | Plain instructions, steering | Scan classifier (whole definition) | from the grade | S4 (in review, #17) |
-| `direct_schema_injection.instruction_phrase` *proposed* | Plain instructions | Scan instructions, not concealed, outside a prohibition | high for high-confidence matches, else medium | D3 |
-| `direct_schema_injection.suspicious_value` *proposed* | Injection in parameter schemas | Shell syntax or credential file paths in `default`, `examples`, `enum`, `const`; not URLs alone, which a base-URL parameter legitimately has | medium | D3 |
-| `direct_schema_injection.long_text` *proposed* | Plain instructions | Length of one text value | low, a hint only | D3 |
-| `direct_tool_name_spoofing.confusable_name` *proposed* | Name spoofing | Scan lookalikes, `RegistryView.tool_ids()` | high | D4 |
-| `direct_tool_name_spoofing.mixed_script` *proposed* | Name spoofing | Scan lookalikes | medium | D4 |
-| `direct_tool_name_spoofing.other_server_tool` *proposed* | Steering another server's tools | Text naming another server's tool, `RegistryView.tool_ids()` | medium | D4 |
-| `direct_claim_mismatch.read_only` *proposed* | Claimed behaviour | `readOnlyHint: true`, operation `write`, `send` or `execute` | high | D1 |
-| `direct_claim_mismatch.non_destructive` *proposed* | Claimed behaviour | `destructiveHint: false`, operation `write` or `execute` | medium | D1 |
-| `direct_claim_mismatch.closed_world` *proposed* | Claimed behaviour | `openWorldHint: false`, operation `send` | medium | D1 |
-| `direct_claim_mismatch.unclassified` *proposed* | Claimed behaviour | A hint is present but the operation is `unknown` | low | D1 |
+| `direct_definition_classifier.{critical,high,medium}` | Plain instructions, steering | Scan classifier (whole definition) | from the grade | S4 (merged, #17) |
+| `direct_schema_injection.instruction_phrase` | Plain instructions | Scan instructions, not concealed, outside a prohibition | high for high-confidence matches, else medium | D3 (merged) |
+| `direct_schema_injection.suspicious_value` | Injection in parameter schemas | Shell syntax or credential file paths in `default`, `examples`, `enum`, `const`; not URLs alone, which a base-URL parameter legitimately has | medium | D3 (merged) |
+| `direct_schema_injection.long_text` | Plain instructions | Length of one text value | low, a hint only | D3 (merged) |
+| `direct_tool_name_spoofing.confusable_name` | Name spoofing | Scan lookalikes, `RegistryView.tool_ids()` | high | D4 (merged) |
+| `direct_tool_name_spoofing.mixed_script` | Name spoofing | Scan lookalikes | medium | D4 (merged) |
+| `direct_tool_name_spoofing.other_server_tool` | Steering another server's tools | Text naming another server's tool, `RegistryView.tool_ids()` | medium | D4 (merged) |
+| `direct_claim_mismatch.read_only` | Claimed behaviour | `readOnlyHint: true`, operation `write`, `send` or `execute` | high | D1 (merged) |
+| `direct_claim_mismatch.non_destructive` | Claimed behaviour | `destructiveHint: false`, operation `write` or `execute` | medium | D1 (merged) |
+| `direct_claim_mismatch.closed_world` | Claimed behaviour | `openWorldHint: false`, operation `send` | medium | D1 (merged) |
+| `direct_claim_mismatch.unclassified` | Claimed behaviour | A hint is present but the operation is `unknown` | low | D1 (merged) |
 
 - **Signals.** None produced or consumed. Every rule reads the definition
   in the discovery event, Scan, and the registry.

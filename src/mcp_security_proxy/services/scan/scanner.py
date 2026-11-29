@@ -40,7 +40,7 @@ from mcp_security_proxy.services.scan.unicode_data import UnicodeData, unicode_d
 from mcp_security_proxy.services.scan.views import Located, TextViews, invisible_run
 from mcp_security_proxy.services.scan.walk import TextLeaf, text_leaves
 
-RULES_VERSION = "2"
+RULES_VERSION = "3"
 DEFAULT_MAX_CHARS = 1_000_000
 DEFAULT_CACHE_ENTRIES = 1024
 

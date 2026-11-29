@@ -208,3 +208,68 @@ async def test_verify_command_exit_codes(
     assert verify_main([str(path)]) == 1
     assert "line 1" in capsys.readouterr().out
     assert verify_main([str(tmp_path / "missing.jsonl")]) == 2
+
+
+# --- second review: A4 and B4 --------------------------------------------------
+
+
+async def test_a_log_with_every_chain_field_stripped_fails_verification(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "audit.jsonl"
+    lines = await _log(path, 4)
+    stripped = []
+    for line in lines:
+        entry = json.loads(line)
+        del entry[SEQ_FIELD], entry[PREV_FIELD]
+        stripped.append(json.dumps(entry))
+    _rewrite(path, stripped)
+    assert verify_main([str(path)]) == 1
+    assert "UNCHAINED" in capsys.readouterr().out
+    assert verify_main([str(path), "--allow-unchained-prefix"]) == 0
+    assert "WARNING" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("fake_seq", [True, 1.0])
+async def test_a_seq_that_only_compares_equal_breaks_the_chain(
+    tmp_path: Path, fake_seq: object
+) -> None:
+    path = tmp_path / "audit.jsonl"
+    lines = await _log(path, 2)
+    second = json.loads(lines[1])
+    second[SEQ_FIELD] = fake_seq
+    _rewrite(path, [lines[0], json.dumps(second, separators=(",", ":"))])
+    assert verify_chain(path).break_line == 2
+
+
+async def test_repair_moves_a_partial_last_line_aside_and_the_sink_restarts(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "audit.jsonl"
+    await _log(path, 2)
+    with path.open("a", encoding="utf-8") as f:
+        f.write('{"principal_id": "cut off')
+    with pytest.raises(AuditWriteError, match="--repair"):
+        JsonlAuditSink.create(path)
+
+    assert verify_main([str(path), "--repair"]) == 0
+    assert (tmp_path / "audit.jsonl.partial").read_text() == '{"principal_id": "cut off'
+    sink = JsonlAuditSink.create(path)
+    await sink.write(_record("after-repair"))
+    assert verify_chain(path).records == 3
+
+
+async def test_repair_leaves_a_complete_log_alone_and_never_overwrites_a_fragment(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "audit.jsonl"
+    await _log(path, 1)
+    before = path.read_bytes()
+    assert verify_main([str(path), "--repair"]) == 0
+    assert path.read_bytes() == before
+
+    (tmp_path / "audit.jsonl.partial").write_text("earlier fragment")
+    with path.open("a", encoding="utf-8") as f:
+        f.write("{")
+    assert verify_main([str(path), "--repair"]) == 2
+    assert (tmp_path / "audit.jsonl.partial").read_text() == "earlier fragment"

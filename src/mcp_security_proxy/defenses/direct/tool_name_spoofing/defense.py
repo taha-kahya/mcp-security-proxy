@@ -9,14 +9,20 @@ used, add this recipient"), which Invariant Labs calls shadowing.
 
 - `confusable_name`: the tool's name has the same confusable skeleton
   (UTS #39, through Scan) as another exposed tool's name, but isn't the
-  same string. High: two different strings that look identical have no
-  benign reason to sit side by side.
+  same string. Case, character width and invisible format characters are
+  folded first, so `Send_Message`, fullwidth `ｓend_message` and
+  `send\u200b_message` all match `send_message`. High: two different
+  strings that read the same have no benign reason to sit side by side.
 - `mixed_script`: the name mixes alphabets with lookalike letters (Scan's
   lookalike detector), even with no counterpart exposed yet. Medium.
 - `other_server_tool`: a text value in the definition names, as a whole
-  word, a tool that only another server exposes. Medium: a server
-  referring to its own sibling tools is normal; referring to another
-  server's is how shadowing works.
+  word, a tool that only another server exposes. Both sides are folded as
+  above and compared by skeleton, and `-` reads as `_`, so `SEND-MESSAGE`
+  or a Cyrillic look-alike still names `send_message`. A bare name that
+  is one plain word (`search`, `read`) counts only server-qualified
+  (`search_server/search`), since prose uses the word anyway. Medium: a
+  server referring to its own sibling tools is normal; referring to
+  another server's is how shadowing works.
 
 Two servers exposing the same ASCII name is a collision the server-scoped
 ids resolve, not a disguise, so it is clean.
@@ -31,7 +37,9 @@ which is left to Scan's classifier (S4), and lookalike server names (ADR
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping
+from functools import lru_cache
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -83,6 +91,10 @@ class ToolNameSpoofingSettings(BaseModel):
 class ToolNameSpoofingDefense:
     def __init__(self, settings: ToolNameSpoofingSettings) -> None:
         self._settings = settings
+        # A listing inspects every tool against the same set of exposed ids,
+        # so the foreign names and their pattern are built once per set.
+        self._foreign = lru_cache(maxsize=64)(_foreign_names)
+        self._pattern = lru_cache(maxsize=64)(_whole_words)
 
     def manifest(self) -> Manifest:
         return MANIFEST
@@ -93,40 +105,65 @@ class ToolNameSpoofingDefense:
         if event.tool_id is None:
             return Result.unsupported("a definition without a tool id")
         own = event.tool_id
-        name = own.name
-        others = [t for t in context.registry.tool_ids() if t != own]
+        exposed = tuple(context.registry.tool_ids())
+        others = [t for t in exposed if t != own]
         refs: dict[str, set[str]] = {}
 
         # One batched, cached Scan call per definition rather than one per name.
-        skeletons = await context.scan.skeletons([name, *(t.name for t in others)])
-        if any(other.name != name and skeletons[other.name] == skeletons[name] for other in others):
+        folded = {t: _fold(t.name) for t in (own, *others)}
+        skeletons = await context.scan.skeletons(set(folded.values()))
+        if any(
+            other.name != own.name and skeletons[folded[other]] == skeletons[folded[own]]
+            for other in others
+        ):
             refs.setdefault(CONFUSABLE_NAME_RULE, set()).add("/name")
-        if (await context.scan.lookalikes(name)).matches:
+        if (await context.scan.lookalikes(own.name)).matches:
             refs.setdefault(MIXED_SCRIPT_RULE, set()).add("/name")
 
-        foreign = _foreign_names(own, others)
+        foreign = self._foreign(own.server_id, exposed)
         if foreign:
-            pattern = _whole_words(foreign)
-            for pointer, text in iter_strings(event.payload):
-                if pointer != "/name" and pattern.search(text):
+            texts = [(p, _reference(t)) for p, t in iter_strings(event.payload) if p != "/name"]
+            keys = await context.scan.skeletons({*foreign, *(text for _, text in texts)})
+            pattern = self._pattern(frozenset(keys[name] for name in foreign))
+            for pointer, text in texts:
+                if pattern.search(keys[text]):
                     refs.setdefault(OTHER_SERVER_TOOL_RULE, set()).add(pointer)
         return Result.completed(findings_by_rule(refs, RULES, CATEGORY))
 
 
-def _foreign_names(own: ToolId, others: list[ToolId]) -> set[str]:
-    """Names, bare and server-qualified, that only other servers expose."""
-    mine = {t.name for t in others if t.server_id == own.server_id} | {own.name}
+def _fold(text: str) -> str:
+    """What a name reads as: case, character width (fullwidth `ｓ`) and
+    invisible format characters (zero-width space, joiners) don't change it."""
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(char for char in normalized if unicodedata.category(char) != "Cf")
+
+
+def _reference(text: str) -> str:
+    """`_fold`, with `-` read as `_`: `send-message` refers to `send_message`."""
+    return _fold(text).replace("-", "_")
+
+
+# One word of letters (`search`, `read`): ordinary prose uses it too.
+_COMMON_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _foreign_names(server_id: str, exposed: tuple[ToolId, ...]) -> frozenset[str]:
+    """Names, bare and server-qualified, that only other servers expose, in
+    `_reference` form. A bare name that is one plain word only counts
+    server-qualified (`search/search`), and an empty name never counts."""
+    mine = {_reference(t.name) for t in exposed if t.server_id == server_id}
     names: set[str] = set()
-    for tool in others:
-        if tool.server_id == own.server_id:
+    for tool in exposed:
+        if tool.server_id == server_id or not tool.name:
             continue
-        names.add(str(tool))
-        if tool.name not in mine:
-            names.add(tool.name)
-    return names
+        names.add(_reference(str(tool)))
+        bare = _reference(tool.name)
+        if bare and bare not in mine and not _COMMON_WORD.fullmatch(bare):
+            names.add(bare)
+    return frozenset(names)
 
 
-def _whole_words(names: set[str]) -> re.Pattern[str]:
+def _whole_words(names: frozenset[str]) -> re.Pattern[str]:
     alternatives = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
     return re.compile(rf"(?<![\w/]){alternatives}(?![\w/])")
 

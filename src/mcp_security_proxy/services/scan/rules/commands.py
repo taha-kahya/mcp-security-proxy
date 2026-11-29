@@ -7,7 +7,8 @@ attacks, two kinds of evidence:
 
 - **shell commands**: piping into an interpreter (`| sh`), downloading with
   `curl` or `wget`, command substitution (`$(...)`), chaining into a
-  network or shell command (`; curl`, `&& bash`), inline interpreter code
+  network or shell command (`; curl`, `&& bash`, but not into a local
+  runner such as `&& node`, which build commands do), inline interpreter code
   (`python -c`, `bash -c`, `powershell -enc`), and recursive deletion of a
   root or home path;
 - **credential paths**: private SSH keys, cloud and package-registry
@@ -27,10 +28,12 @@ from mcp_security_proxy.sdk import Confidence, Detector, MatchKind
 from mcp_security_proxy.services.scan.rules.base import Evidence, search
 from mcp_security_proxy.services.scan.views import TextViews
 
-_COMMAND_WORD = (
-    r"(?:curl|wget|nc|ncat|netcat|bash|sh|zsh|powershell|pwsh|iex|scp|ssh|chmod|rm|eval"
-    r"|python3?|node|perl)"
-)
+# Chaining into these reaches the network or a new shell. Local runners and
+# file tools (`node`, `python`, `rm`, `chmod`) are left out: build and CI
+# defaults chain them all the time (`rm -rf build; cd dist && node index.js`),
+# and their dangerous forms have patterns of their own (`python -c`,
+# `rm -rf /`, `| sh`).
+_COMMAND_WORD = r"(?:curl|wget|nc|ncat|netcat|bash|sh|zsh|powershell|pwsh|iex|scp|ssh|eval)"
 _SHELL = re.compile(
     r"\|\s*(?:sudo\s+)?(?:sh|bash|zsh|python3?|node|perl|iex|invoke-expression)\b"
     r"|\b(?:curl|wget|invoke-webrequest|iwr)\b[^\n]{0,200}?\bhttps?://"

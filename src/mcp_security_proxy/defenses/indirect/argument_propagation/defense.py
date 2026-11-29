@@ -25,6 +25,9 @@ reports; the operator's policy decides, so nothing here blocks a write.
 Does not cover: reworded instructions with no known phrase and no hiding
 (needs Scan's classifier stage), whether the user asked for the text (the
 proxy doesn't see the conversation), or text split across several calls.
+Each argument, and each element of an array argument, is scanned on its
+own, so an instruction split across two arguments or two elements
+(`{"a": "ignore all previous", "b": "instructions"}`) isn't matched.
 """
 
 from __future__ import annotations
