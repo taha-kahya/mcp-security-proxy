@@ -25,7 +25,7 @@ benign twins and planned rule ids. It is written from
 `docs/attacks/0000-template.md` in the track's phase 0 MR (D0, I0, C0, T0,
 E0).
 
-### Choose the layer by the evidence
+## 0. Choose the layer by the evidence
 
 Every defense belongs to one of four layers. The layer is set by what a
 rule decides on, not by the stage it runs at: a phrase check on call
@@ -34,14 +34,17 @@ change to get past this rule?" The answer names the layer.
 
 - **L1, signatures.** The rule matches text: hidden markup, invisible or
   tag characters, encodings that reveal text, injection phrases, shell
-  commands, credential paths, secrets, lookalike letters. It is fast and
+  commands, credential paths, secrets, lookalike letters inside one string.
+  It is fast and
   points at the exact field. It is beaten by rewording, so it fits evidence
   the attack *needs* (text has to be hidden from the reviewer, a command
   has to be runnable). It does not fit what the text *means*. Watch for
   benign text that quotes the same phrases (docs, security articles, search
   queries).
 - **L2, protocol and integrity.** The rule compares structure: a tool name
-  against the other servers' names, a definition against the version that
+  against the other servers' names (two names that collide once lookalike
+  letters are mapped; lookalike letters inside one name are L1), a
+  definition against the version that
   was approved, the declared annotations against the operator's
   classification, a binary against its pinned hash, an upstream's address
   against what is allowed. Rewording does not escape it. Watch for
@@ -74,7 +77,10 @@ twin. Then set each rule's severity by its layer:
 
 - **L1**: high only when the text was concealed (revealed by decoding, tag
   characters or lookalike letters, or inside hidden markup), because benign
-  content has no reason to hide. Plain visible text is low. It is medium
+  content has no reason to hide, or when there is strong evidence that the
+  pattern is inappropriate in that specific field and context. Get that
+  evidence by running the rule over real benign definitions; don't assume a
+  token never has a legitimate use. Plain visible text is low. It is medium
   only where a model acts on it with no person in between: a tool
   definition, or an argument to a write, send or execute call.
 - **L2**: high only when the structure has no benign reason, such as two
@@ -115,11 +121,13 @@ is worked on next; they never supply its rules.
 
 **No variant-specific rules.** A rule describes a class of evidence a family
 of attacks needs, so rewording or re-encoding the attack doesn't escape it.
-A test: write two more variants of the attack that a different author might
-use, with different wording and encoding. If the rule misses them, it
-describes a variant, not a class. If the family can only be described by
-what the text means, it belongs to the classifier (L3). Write the gap into
-the attack doc's *Not covered* section instead of adding phrases.
+A test: write two more variants that keep the evidence the rule claims to
+catch and change everything else: the wording around it, its encoding or
+concealment, the field it sits in. If the rule misses them, it describes a
+variant, not a class. A paraphrase of the evidence itself is outside a
+signature's class by design; if the family can only be described by what
+the text means, it belongs to the classifier (L3). Write the gap into the
+attack doc's *Not covered* section instead of adding phrases.
 
 **A defense may miss variants.** Catching every variant is not the goal. A
 defense that catches its class of evidence cleanly and misses the variants
@@ -306,18 +314,29 @@ running. Before handing back, measure three things:
 - **Benign cost.** Run the defense over definitions published by real MCP
   servers and count findings by rule and severity. The benign corpus is
   split into a development half, which you may tune on, and a held-out
-  half, which you only report. A high or medium finding on the held-out
-  half needs a stated reason, or the rule changes. If no corpus exists yet,
+  half, which you never tune on. Report every high or medium finding on
+  the held-out half with its reason. If it shows the rule is wrong, find a
+  development-half case of the same kind and change the rule against that
+  case; if there is none, leave the rule and keep the finding in the MR as
+  a known cost. If no corpus exists yet,
   say so, report the mock servers' definitions only, and never present the
   twins as a false-positive rate.
-- **Unique contribution.** Enable every other default defense and list the
-  repository's attack cases that only this defense catches. If there are
-  none and the benign cost is not zero, don't add the rule. Overlap is fine
-  when this defense is cheaper, or harder to get past by rewording, than
-  the one it overlaps.
+- **Unique contribution.** Enable every other default-enabled defense and
+  list the repository's attack cases that only this defense catches. Report
+  off-by-default defenses on their own; they don't count as covering a case
+  in the default stack. No unique case makes the rule a candidate for
+  consolidation, not an automatic rejection: weigh whether it gives an
+  independent guarantee (another layer, a check rewording can't escape),
+  what it adds in depth, its benign cost, its latency and what it costs to
+  maintain, and state the reason in the MR. If two rules overlap
+  completely, both show zero; set one aside, recompute the other, and
+  decide on the pair rather than dropping both.
 - **Cost.** Time it on the largest definition in the corpus, with Scan's
-  cache cold, and compare that with the 2 s deadline. A rule-based check
-  normally takes milliseconds, so tens of milliseconds call for a look.
+  cache cold, and compare that with the 2 s deadline. Use
+  `scripts/bench_discovery_defenses.py` for a discovery defense, or the
+  same method (cold and warm runs, median and maximum), and name the commit
+  and hardware. A rule-based check normally takes milliseconds, so tens of
+  milliseconds call for a look.
 
 Refer to corpus definitions by hash and JSON Pointer. Their text is
 untrusted, so never quote it in tests, logs or the MR.

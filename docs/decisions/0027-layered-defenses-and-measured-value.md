@@ -1,6 +1,6 @@
 # 0027 — Four defense layers, and a measured value for every defense
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -36,12 +36,16 @@ Facts that shape this decision:
   `require_approval`, and `require_approval` does not dispatch until V5
   wires approval (`core/guard/decision.py`). So every medium rule has the
   benign cost of a blocking rule.
-- **The rule layer is cheap.** The five rule- and registry-based discovery
-  defenses were run over a synthetic benign definition at three sizes, 20
-  times each, against the real `RuleScanner`. The slowest,
-  `direct_hidden_metadata`, took 23 ms on a cold 68 KB definition and about
-  3 ms once Scan had cached it; at 7 KB the cold run took 2 ms. That is about
-  1% of the 2 s defense deadline at the largest size.
+- **The rule layer is cheap.** `scripts/bench_discovery_defenses.py` runs
+  the five rule- and registry-based discovery defenses, with their shipped
+  settings, against the real `RuleScanner` over one synthetic benign
+  definition at three sizes. Each size runs 20 times with Scan's cache cold
+  (a new scanner per run) and 20 times warm; the script's docstring gives
+  the full method, and its report records the commit and machine. On the
+  defense code of `main` at `019d243`, on an Apple M5 (macOS 26.6, Python
+  3.12), the slowest, `direct_hidden_metadata`, took a median of 20 ms cold
+  (maximum 29 ms) and 3 ms warm on a 51 KB definition, and 2 ms cold at
+  5 KB. That is about 1.5% of the 2 s defense deadline at the largest size.
 - **The repository has no benign corpus to measure false positives on.**
   The only real definitions are the eight mock-server tools. All five
   discovery defenses report nothing on them, including the `send_message`
@@ -56,7 +60,9 @@ Facts that shape this decision:
 - **Planned work not built yet**: the Cross-tool track (C0 to C4, so no
   defense uses the SDK's destination classifier yet), insecure remote
   upstreams (E2), the registration defense (ADR 0022, Proposed) and
-  redaction (D5, C4). Without D5 a flagged field hides its whole tool.
+  Cross-tool redaction (C4). Field redaction (D5) is built, but the
+  reference policy maps no severity to `redact`, so by default a flagged
+  field still hides its whole tool.
 - An internal held-out evaluation of these defenses against end-to-end
   attacks was run. Its results are not published here. It informs which
   attack families are prioritised below, and nothing else: no pattern,
@@ -78,6 +84,11 @@ is still Layer 1.
 
 `indirect_argument_propagation` weighs its L1 match by the call's operation,
 an L4 input; it stays L1 because a match is what it reports.
+`direct_tool_name_spoofing` is L2: its high rule, `confusable_name`,
+compares one name with the other exposed names, which is structure. It
+reads Scan's lookalike data as an input, and its `mixed_script` rule
+reports lookalike letters inside one name, which is L1 evidence; that rule
+is the defense reading another layer's signal, and it stays medium.
 
 A defense's module docstring names its layer. A defense that needs evidence
 from two layers is two defenses, or one layer's defense that reads a signal
@@ -87,8 +98,13 @@ from the other.
 
 - **L1.** High only for concealed evidence (text revealed by decoding, tag
   characters, lookalike letters, hidden markup), which benign content has
-  no reason to produce. Plain visible text is low, or medium only where the
-  surface is one a model acts on with no human in between (a tool
+  no reason to produce, or for a pattern with strong evidence that it is
+  inappropriate in the specific field and context where it appears. That
+  evidence comes from evaluating benign definitions (decision 4), not from
+  assuming a token never has a legitimate use. `direct_schema_injection`'s
+  high grade for chat-template tokens in a definition is such a case, and
+  the baseline report checks it. Plain visible text is low, or medium only
+  where the surface is one a model acts on with no human in between (a tool
   definition, an argument to a `write`, `send` or `execute` call). A failure
   is a bug: `on_failure: block` applies.
 - **L2.** High where the structure has no benign reason (two different
@@ -110,27 +126,41 @@ never block under the reference policy.
 - **Attack cases.** Written from `docs/attacks/<category>.md` and public
   descriptions. Each names the attack type it covers and its layer.
 - **Benign cost.** The defense runs over the benign corpus (decision 4) and
-  the MR reports findings by rule and severity. A high or medium rule with
-  findings on the corpus's held-out half needs a stated reason to merge.
+  the MR reports findings by rule and severity. The held-out half is never
+  tuned on. A high or medium finding there is reported in the MR with its
+  reason. If it shows the rule is wrong, the change is justified and tested
+  by a development-half case of the same kind; without one, the rule is
+  not changed to clear that finding, and the finding stays in the MR as a
+  known cost for the reviewers to weigh.
 - **Unique contribution.** The MR reports which of the repository's attack
-  cases the defense catches that no enabled defense already catches. A rule
-  with no unique case and a non-zero benign cost is not added. A rule that
-  only repeats another layer's catch is accepted when it is the cheaper or
-  more robust layer for it (for example, L2 against a reworded attack that
-  L1 depends on wording for).
+  cases the defense catches that no other default-enabled defense catches.
+  Off-by-default defenses are reported on their own and do not count toward
+  the default stack's coverage. Zero unique contribution makes a defense or
+  rule a candidate for consolidation, not an automatic removal. The
+  decision weighs any independent security guarantee it gives (another
+  layer, a check that survives rewording), defense in depth, benign cost,
+  latency and maintenance cost. Two rules that overlap completely each show
+  zero unique catches, so they are decided as a pair: set one aside,
+  recompute the other's contribution, and keep whichever the weighing
+  favours, never dropping both on their zeros.
 - **Cost.** The defense's time on the corpus's largest definition, cold,
-  against the 2 s deadline.
+  against the 2 s deadline, measured as `scripts/bench_discovery_defenses.py`
+  does, with the commit and hardware named.
 
 No rule is written to match one attack variant. A rule describes a class of
-evidence that a family of attacks needs, so that rewording or re-encoding
-the attack does not escape it. When a family can be described only by what
-the text means, it is L3's, and the gap is stated in the attack doc's *Not
-covered* section rather than filled with phrases.
+evidence that a family of attacks needs. It is checked with variants that
+keep the evidence the rule claims and change everything else: the wording
+around it, its encoding or concealment, the field it sits in. A rule that
+misses those describes a variant, not a class. A paraphrase of the evidence
+itself is outside an L1 class by design: when a family can be described
+only by what the text means, it is L3's, and the gap is stated in the
+attack doc's *Not covered* section rather than filled with phrases.
 
 **4. A benign corpus of public tool definitions, split in two.** It holds
 definitions published by real MCP servers, each with its source and
 licence, frozen by hash. One half is for development: rules may be tuned on
-it. The other half is held out and only reported, never tuned on. Its first
+it. The other half is held out and only reported, never tuned on (decision 3
+says what a held-out finding allows). Its first
 MR also reports, for every existing defense, the benign cost and the
 unique contribution of decision 3, so the current set has a baseline before
 anything is added.
@@ -140,14 +170,17 @@ family's essential L1 and L2 checks come before more L3 or L4 work on it:
 
 1. The benign corpus and the baseline report (decision 4).
 2. L2 gaps: insecure or internal remote upstreams (E2, which also gives the
-   destination classifier its first defense), the registration defense
-   (ADR 0022), and tool names one edit away from another server's tool,
-   which `direct_tool_name_spoofing` does not cover.
+   destination classifier its first defense) and the registration defense
+   (ADR 0022). Tool names one edit away from another server's tool, which
+   `direct_tool_name_spoofing` does not cover, come only after the corpus
+   shows they pass decision 3's benign-cost bar, since benign servers ship
+   such pairs (`get_user` and `get_users`).
 3. The Cross-tool foundation: its attack doc (C0) and argument-aware
    adapters with the sensitive-read-then-external-send rule (C1), the first
    L4 defense that does not depend on detecting the injection.
-4. Usability: field redaction (D5), so a flagged description no longer
-   costs the user the whole tool.
+4. Usability: which findings the reference policy redacts instead of
+   hiding the tool. D5 is built; the reference policy maps no severity to
+   `redact` yet.
 5. L3 beyond definitions (tool results, server instructions), only after
    the corpus can measure its benign cost.
 
@@ -175,9 +208,14 @@ family's essential L1 and L2 checks come before more L3 or L4 work on it:
 ## Consequences
 
 - The `add-defense` skill asks for the layer at design time and for the
-  decision 3 report in every defense MR.
+  decision 3 report in every defense MR. It applies this ADR, so the two
+  change together.
 - The baseline report may show an existing rule with no unique catch and a
-  benign cost. It is then lowered in severity or removed in its own MR.
+  benign cost. It then becomes a candidate for consolidation, decided by
+  decision 3's weighing in its own MR.
+- The baseline report checks the high grades that rest on field and context
+  rather than concealment, starting with `direct_schema_injection`'s
+  chat-template tokens (decision 2).
 - Corpus definitions are untrusted text. Tests and reports refer to them by
   hash and pointer, never by quoting them.
 - The corpus does not cover private or enterprise servers, so its benign
