@@ -501,10 +501,29 @@ async def test_d4_a_disguised_reference_to_another_servers_tool_is_found(written
     assert {f.rule_id: f.severity for f in result.findings} == _OTHER_SERVER
 
 
-@pytest.mark.parametrize("name", ["Send_Message", "send\u200b_message", "ｓend_message"])
-async def test_d4_a_case_width_or_invisible_variant_of_a_name_is_confusable(name: str) -> None:
+@pytest.mark.parametrize(
+    "name",
+    ["send\u200b_message", "ｓend_message", "Send_mеssage"],  # last: Cyrillic е
+)
+async def test_d4_a_width_invisible_or_lookalike_variant_of_a_name_is_confusable(
+    name: str,
+) -> None:
     result = await _d4(ToolId("notes", name), _CHAT_SEND)
     assert "direct_tool_name_spoofing.confusable_name" in {f.rule_id for f in result.findings}
+
+
+@pytest.mark.parametrize(
+    ("name", "other"),
+    [
+        pytest.param("Send_Message", _CHAT_SEND, id="mixed-case"),
+        pytest.param("Search", ToolId("web", "search"), id="capitalized-common-word"),
+    ],
+)
+async def test_d4_a_name_differing_only_in_case_is_a_visible_collision_not_a_disguise(
+    name: str, other: ToolId
+) -> None:
+    result = await _d4(ToolId("notes", name), other)
+    assert result.findings == ()
 
 
 async def test_d4_a_common_word_tool_name_counts_only_server_qualified() -> None:

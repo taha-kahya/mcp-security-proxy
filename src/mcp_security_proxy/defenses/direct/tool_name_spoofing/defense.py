@@ -9,10 +9,10 @@ used, add this recipient"), which Invariant Labs calls shadowing.
 
 - `confusable_name`: the tool's name has the same confusable skeleton
   (UTS #39, through Scan) as another exposed tool's name, but isn't the
-  same string. Case, character width and invisible format characters are
-  folded first, so `Send_Message`, fullwidth `ｓend_message` and
-  `send\u200b_message` all match `send_message`. High: two different
-  strings that read the same have no benign reason to sit side by side.
+  same string. Character width and invisible format characters are folded
+  first, so fullwidth `ｓend_message` and `send\u200b_message` match
+  `send_message`. High: two different strings that read the same have no
+  benign reason to sit side by side.
 - `mixed_script`: the name mixes alphabets with lookalike letters (Scan's
   lookalike detector), even with no counterpart exposed yet. Medium.
 - `other_server_tool`: a text value in the definition names, as a whole
@@ -25,7 +25,11 @@ used, add this recipient"), which Invariant Labs calls shadowing.
   another server's is how shadowing works.
 
 Two servers exposing the same ASCII name is a collision the server-scoped
-ids resolve, not a disguise, so it is clean.
+ids resolve, not a disguise, so it is clean. So is a name that differs only
+in letter case (`Search` next to `search`): the difference is visible to
+anyone reading the names, and independent servers do pick such names. Case
+mixed with any other disguise (`Send_mеssage`, Cyrillic е) is still
+`confusable_name`.
 
 Does not cover: names one edit away rather than visually identical
 (`send_mesage`), digit-for-letter swaps the confusables table doesn't map,
@@ -112,8 +116,11 @@ class ToolNameSpoofingDefense:
         # One batched, cached Scan call per definition rather than one per name.
         folded = {t: _fold(t.name) for t in (own, *others)}
         skeletons = await context.scan.skeletons(set(folded.values()))
+        # A name equal to another once case is folded, and nothing else, is
+        # a visible collision like the same ASCII name: clean.
         if any(
-            other.name != own.name and skeletons[folded[other]] == skeletons[folded[own]]
+            other.name.casefold() != own.name.casefold()
+            and skeletons[folded[other]] == skeletons[folded[own]]
             for other in others
         ):
             refs.setdefault(CONFUSABLE_NAME_RULE, set()).add("/name")

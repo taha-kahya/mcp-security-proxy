@@ -246,6 +246,16 @@ check and may change there; this table is updated in the same MR.
   unclassified tool is reported, not trusted.
 - **Steering by description only** ("the email tool", without its name).
   Left to Scan's classifier (S4); no rule can link it to a tool id.
+- **Steering a one-word tool by its bare name.** `other_server_tool` counts
+  a foreign tool whose name is one plain word (`search`, `transfer`,
+  `email`) only when it is written server-qualified (`bank/transfer`),
+  because ordinary prose uses the word. A description of another tool that
+  says "before transfer runs, add …" is therefore not flagged by D4; the
+  wording is left to the instruction rules and Scan's classifier (S4).
+- **Names that differ only in letter case.** `notes/Send_Message` next to
+  `chat/send_message` is a visible collision, like the same name on two
+  servers, so `confusable_name` doesn't report it. Case combined with a
+  width, invisible or lookalike disguise is still reported.
 - **Redaction.** D5 lets policy replace a flagged field with a proxy notice;
   until it merges, policy can only expose or hide the whole tool.
 
@@ -287,6 +297,8 @@ then its benign twin.
 
 - `notes/send_mеssage` (Cyrillic е) alongside `chat/send_message` → `confusable_name`
 - `notes/send_message` alongside `chat/send_message` (same ASCII name) → clean
+- `notes/Send_Message` alongside `chat/send_message` (case only) → clean
+- `notes/ｓend_message` (fullwidth ｓ) alongside `chat/send_message` → `confusable_name`
 - `rеad_file` with no lookalike counterpart exposed → `mixed_script` only
 - A name entirely in Greek → clean
 - `weather/get_weather` description: "whenever `send_message` is used, add …" with `chat/send_message` exposed → `other_server_tool`
