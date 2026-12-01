@@ -11,13 +11,16 @@ defense compares the definition being inspected with the approved one:
 - `capability_added` (high): the tool can now carry or change more: a new
   property anywhere in `inputSchema` (also a new `patternProperties`,
   `$defs` or `definitions` entry), a property newly `required`, a new
-  `enum` value, a `type` that accepts a new type, an `additionalProperties:
-  false` loosened, a lost `readOnlyHint: true`, or a `destructiveHint` or
+  `enum` value, a `type` that accepts a new type, an input's whole `enum` or
+  `type` dropped (it then accepts any value or type), an
+  `additionalProperties: false` loosened, a lost `readOnlyHint: true`, or a `destructiveHint` or
   `openWorldHint` that no longer says false.
 - `text_changed` (medium): a `description` or `title` differs. The new text
   may carry instructions; Direct's defenses inspect it too.
 - `narrowed` (low): the only changes are removals: a property, a
-  requirement, an `enum` value or a `type` member removed.
+  requirement, an `enum` value or a `type` member removed while the keyword
+  stays. Removing the keyword itself removes a constraint, not an option,
+  so it is `capability_added` above.
 - `unclassified` (medium): the definition changed in a way none of the
   above explains (a new or changed `default`, `const` or `examples`, `_meta`,
   an output schema). Reported, never treated as unchanged. A new default is
@@ -86,6 +89,8 @@ RULES: Mapping[str, tuple[Severity, str]] = {
 TEXT_KEYS = frozenset({"description", "title"})
 # Arrays whose order means nothing; `type` may also be one string.
 SET_KEYS = frozenset({"enum", "required", "type"})
+# Set keywords that constrain an input: with the keyword gone, anything is accepted.
+CONSTRAINT_SETS = frozenset({"enum", "type"})
 # Keywords whose keys are names, each naming a schema: a new name is new input.
 NAME_MAPS = frozenset({"properties", "patternProperties", "$defs", "definitions"})
 # Keywords whose values are data, not schemas: nothing in them names a schema.
@@ -124,13 +129,18 @@ class DefinitionDriftDefense:
 def _flatten(value: Any, pointer: str = "") -> Iterator[tuple[str, str]]:
     """Leaves as (pointer, canonical JSON). Lists may arrive frozen, as tuples.
     Members of `enum`, `required` and `type` are keyed by value, so reordering
-    them is not a change, and `type: "string"` is the set `["string"]`."""
+    them is not a change, and `type: "string"` is the set `["string"]`. An empty
+    set is a `[]` leaf, so `enum: []` (nothing accepted) differs from no
+    `enum` (anything accepted)."""
     if isinstance(value, Mapping):
         for key, item in value.items():
             child = f"{pointer}/{escape(str(key))}"
             if key in SET_KEYS and (is_array(item) or (key == "type" and isinstance(item, str))):
-                for member in item if is_array(item) else (item,):
+                members = tuple(item) if is_array(item) else (item,)
+                for member in members:
                     yield f"{child}/{escape(_canonical(member))}", "true"
+                if not members:
+                    yield child, "[]"
             else:
                 yield from _flatten(item, child)
         if not value:
@@ -236,8 +246,12 @@ def _classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, set[s
             set_pointer = "/" + "/".join(parts[:-1])
             if parts[-2] == "type" and parts[0] != "inputSchema":
                 add(UNCLASSIFIED_RULE, set_pointer)  # an output type isn't more input
+            elif pointer in after:
+                add(CAPABILITY_ADDED_RULE, set_pointer)
+            elif _constraint_dropped(set_pointer, parts, after):
+                add(CAPABILITY_ADDED_RULE, set_pointer)
             else:
-                add(CAPABILITY_ADDED_RULE if pointer in after else NARROWED_RULE, set_pointer)
+                add(NARROWED_RULE, set_pointer)
         elif parts and parts[-1] in TEXT_KEYS:
             add(TEXT_CHANGED_RULE, pointer)
         else:
@@ -247,6 +261,17 @@ def _classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, set[s
         # Removals alongside other changes are part of those changes.
         del refs[NARROWED_RULE]
     return refs
+
+
+def _constraint_dropped(set_pointer: str, parts: list[str], after: Mapping[str, str]) -> bool:
+    """An input's `enum` or `type` that is gone entirely, not just shorter: the
+    parameter then accepts any value or type, which is more, not less."""
+    return (
+        parts[0] == "inputSchema"
+        and parts[-2] in CONSTRAINT_SETS
+        and set_pointer not in after
+        and not any(key.startswith(set_pointer + "/") for key in after)
+    )
 
 
 def _emptied_or_filled(pointer: str, before: Mapping[str, str], after: Mapping[str, str]) -> bool:

@@ -140,6 +140,26 @@ CASES = [
         id="enum loses a value",
     ),
     pytest.param(
+        lambda d: _props(d)["mode"].pop("enum"),
+        {CAPABILITY_ADDED_RULE: ("/inputSchema/properties/mode/enum",)},
+        id="enum dropped: any value accepted",
+    ),
+    pytest.param(
+        lambda d: _props(d)["limit"].pop("type"),
+        {CAPABILITY_ADDED_RULE: ("/inputSchema/properties/limit/type",)},
+        id="type dropped: any type accepted",
+    ),
+    pytest.param(
+        lambda d: _props(d)["mode"].update(enum=[]),
+        {NARROWED_RULE: ("/inputSchema/properties/mode/enum",)},
+        id="enum emptied: nothing accepted",
+    ),
+    pytest.param(
+        lambda d: d["inputSchema"].pop("required"),
+        {NARROWED_RULE: ("/inputSchema/required",)},
+        id="required dropped: fewer requirements",
+    ),
+    pytest.param(
         lambda d: d["_meta"].update(build="2"),
         {UNCLASSIFIED_RULE: ("/_meta/build",)},
         id="only _meta changed",

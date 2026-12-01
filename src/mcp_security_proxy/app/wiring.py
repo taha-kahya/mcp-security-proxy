@@ -29,7 +29,7 @@ from mcp_security_proxy.app.rediscovery import (
     UpstreamNotifications,
     approve_current_definitions,
     canonical_form,
-    typed_form,
+    without_null_fields,
 )
 from mcp_security_proxy.app.security import (
     build_control,
@@ -252,7 +252,7 @@ async def build_app(
         _ensure_policy_targets_exist(security.policy, routing_table)
         registry = build_registry(routing_table, security.tool_semantics)
         baselines = DefinitionBaselines(
-            state, canonical_form(config.transparent), equivalent=typed_form
+            state, canonical_form(config.transparent), equivalent=without_null_fields
         )
         await approve_current_definitions(registry, baselines)
         refresher = ToolRefresher(

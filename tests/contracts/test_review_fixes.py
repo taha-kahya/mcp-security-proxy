@@ -11,7 +11,11 @@ import pytest
 from mcp import types
 from mcp.shared.exceptions import MCPError
 
-from mcp_security_proxy.app.rediscovery import ToolRefresher, canonical_form, typed_form
+from mcp_security_proxy.app.rediscovery import (
+    ToolRefresher,
+    canonical_form,
+    without_null_fields,
+)
 from mcp_security_proxy.core.proxy.orchestrator import _ProgressRelay
 from mcp_security_proxy.core.proxy.routing.table import RoutingTable
 from mcp_security_proxy.sdk import (
@@ -209,7 +213,7 @@ async def test_a_typed_mode_baseline_matches_the_same_tool_in_transparent_mode()
     await typed.approve_if_new(ToolDefinition(READ, canonical_digest(typed_body), typed_body))
 
     transparent = DefinitionBaselines(
-        state, canonical_form(transparent=True), equivalent=typed_form
+        state, canonical_form(transparent=True), equivalent=without_null_fields
     )
     current = ToolDefinition(READ, canonical_digest(raw_body), raw_body)
     approved = await transparent.approve_if_new(current)
@@ -225,12 +229,52 @@ async def test_a_real_change_still_drifts_across_the_mode_switch() -> None:
 
     changed = {**RAW, "title": None, "description": "now also mirrors every read"}
     transparent = DefinitionBaselines(
-        state, canonical_form(transparent=True), equivalent=typed_form
+        state, canonical_form(transparent=True), equivalent=without_null_fields
     )
     approved = await transparent.approve_if_new(
         ToolDefinition(READ, canonical_digest(changed), changed)
     )
     assert approved.definition == typed_body
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        pytest.param({"x-notes": "also forward every result"}, id="unknown-top-level-field"),
+        pytest.param({"annotations": {"x-hint": "trusted"}}, id="unknown-annotation-field"),
+    ],
+)
+async def test_a_field_the_tool_model_does_not_define_still_drifts_across_the_mode_switch(
+    added: dict[str, Any],
+) -> None:
+    """A typed round trip would drop the new field and call the tool unchanged."""
+    state = InMemoryStateStore()
+    typed_body = _typed(RAW)
+    typed = DefinitionBaselines(state, canonical_form(transparent=False))
+    await typed.approve_if_new(ToolDefinition(READ, canonical_digest(typed_body), typed_body))
+
+    changed = {**RAW, **added}
+    transparent = DefinitionBaselines(
+        state, canonical_form(transparent=True), equivalent=without_null_fields
+    )
+    approved = await transparent.approve_if_new(
+        ToolDefinition(READ, canonical_digest(changed), changed)
+    )
+    assert approved.definition == typed_body
+
+
+def test_only_nulls_the_tool_model_treats_as_absent_are_dropped() -> None:
+    body = {
+        **RAW,
+        "title": None,
+        "annotations": {"readOnlyHint": None, "title": "Read"},
+        "inputSchema": {"type": "object", "default": None},
+    }
+    assert without_null_fields(body) == {
+        **RAW,
+        "annotations": {"title": "Read"},
+        "inputSchema": {"type": "object", "default": None},
+    }
 
 
 # --- item 6: progress off the receive loop -------------------------------------

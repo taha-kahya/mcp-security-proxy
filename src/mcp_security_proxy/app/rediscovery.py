@@ -54,6 +54,21 @@ def typed_form(definition: Mapping[str, Any]) -> Mapping[str, Any]:
     return dumped
 
 
+def without_null_fields(definition: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A definition without the nulls the SDK's tool model treats as absent: a
+    null top-level field (`"title": null`) and a null annotation hint. These
+    are exactly what a typed-mode baseline lacks next to the raw JSON of the
+    same tool. Nothing else is dropped, so a field the tool model doesn't
+    define, or a null anywhere else (`"default": null` in a schema), still
+    counts: unlike `typed_form`, which loses unknown fields, this can't make a
+    changed tool look unchanged."""
+    body = {key: value for key, value in thaw(definition).items() if value is not None}
+    annotations = body.get("annotations")
+    if isinstance(annotations, Mapping):
+        body["annotations"] = {k: v for k, v in annotations.items() if v is not None}
+    return body
+
+
 def canonical_form(transparent: bool) -> Callable[[Mapping[str, Any]], Mapping[str, Any]]:
     """The one form approved definitions are stored and compared in.
 
@@ -62,7 +77,8 @@ def canonical_form(transparent: bool) -> Callable[[Mapping[str, Any]], Mapping[s
     model (`typed_form`), which is how the proxy builds the definitions it
     inspects, so a baseline stored by an older SDK, or in transparent mode,
     compares equal to an unchanged tool. The other direction, a typed
-    baseline met in transparent mode, is `DefinitionBaselines`' `equivalent`.
+    baseline met in transparent mode, is `DefinitionBaselines`' `equivalent`
+    (`without_null_fields`).
     """
     return thaw if transparent else typed_form
 

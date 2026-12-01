@@ -34,7 +34,10 @@ class DefinitionBaselines:
     it, they are one tool serialized two ways (a baseline stored in typed
     mode, now met as raw JSON with explicit nulls in transparent mode), and
     the current definition is approved. It must only drop what can't change
-    what a tool does, such as nulls the tool model treats as absent."""
+    what a tool does, such as nulls the tool model treats as absent. A round
+    trip through the tool model is not such a form: it also drops fields the
+    model doesn't define, so a field added to an approved tool would be
+    approved with it."""
 
     def __init__(
         self,
