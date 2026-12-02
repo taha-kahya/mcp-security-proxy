@@ -145,6 +145,30 @@ or the first match on `PATH`), refuses to start if it differs, and launches
 the file it hashed. For `python -m ...` or `npx ...` the pin covers only the
 interpreter or runner, so pin the package version as well.
 
+## Server environment and working directory
+
+A server entry can set `env:` (a map of strings) and `cwd:` for the process the
+proxy launches. Both are optional; when omitted, nothing changes.
+
+- **stdio:** the child starts from the MCP SDK's filtered default environment
+  (not the proxy's whole environment), and `env` entries are added on top. A
+  variable that only the proxy's environment has stays absent.
+- **Streamable HTTP (spawned):** the child inherits the proxy's whole
+  environment, and `env` entries are added on top.
+- **`cwd`:** the child's working directory; a relative path resolves against
+  the directory the proxy is started from. The proxy still resolves a relative
+  `command` (and any `sha256` pin) itself, not against `cwd`.
+
+```yaml
+servers:
+  - id: server_a
+    command: python
+    args: ["-m", "fixtures.mock_servers.server_a", "--audit-log", "server_a_audit.jsonl"]
+    env:
+      LOG_LEVEL: debug
+    cwd: .
+```
+
 ## Changing policy
 
 Edit the policy file (or point `policy_path` at another one) and restart the
