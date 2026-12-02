@@ -1,10 +1,9 @@
 """Proxy configuration schema and YAML loading.
 
-Relative paths (`policy_path`, `audit_log_path`, `tools_path`,
-`defenses_path`, `state.path`, `scan.classifier.model_dir`, and a server's
-`cwd`) resolve
-against the working directory the proxy is started from, the same as the
-mock servers' `--audit-log` arguments.
+Relative paths (`policy_path`, `audit_log_path`, `tools_path`, `defenses_path`,
+`state.path`, `scan.classifier.model_dir`, and a server's `cwd`) resolve against
+the working directory the proxy is started from, the same as the mock servers'
+`--audit-log` arguments.
 """
 
 from __future__ import annotations
@@ -40,7 +39,8 @@ class UpstreamServerConfig(BaseModel):
     # spawned Streamable HTTP children start from the proxy's whole environment.
     env: dict[str, str] | None = None
     # Working directory of the launched upstream. Omitted means the proxy's own.
-    # A relative `command` is still resolved by the proxy, not against `cwd`.
+    # A `command` with a path separator is made absolute by the proxy (against its own
+    # working directory), not looked up in `cwd`.
     cwd: Path | None = None
 
     @model_validator(mode="after")

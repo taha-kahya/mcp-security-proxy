@@ -156,8 +156,16 @@ proxy launches. Both are optional; when omitted, nothing changes.
 - **Streamable HTTP (spawned):** the child inherits the proxy's whole
   environment, and `env` entries are added on top.
 - **`cwd`:** the child's working directory; a relative path resolves against
-  the directory the proxy is started from. The proxy still resolves a relative
-  `command` (and any `sha256` pin) itself, not against `cwd`.
+  the directory the proxy is started from. A `command` with a path separator
+  (for example `bin/server`) is made absolute against the proxy's own working
+  directory, whether or not it is pinned, so `cwd` never changes which file
+  runs; a bare name such as `python` is looked up on `PATH`.
+- **What the pin covers:** the `sha256` pin covers the file, not its
+  environment. `env` entries such as `PYTHONPATH`, `NODE_OPTIONS`,
+  `LD_PRELOAD` or `DYLD_INSERT_LIBRARIES` change what a pinned command loads
+  (as with `python -m ...` or `npx ...`, where the pin covers only the
+  interpreter or runner). For an unpinned bare name, a `PATH` in `env` decides
+  which binary runs.
 
 ```yaml
 servers:
