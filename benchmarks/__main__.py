@@ -1,8 +1,8 @@
 """Run the benchmark and write a Markdown report.
 
-uv run python -m benchmarks --arbitus .benchmarks/arbitus
+uv run python -m benchmarks --arbitus .benchmarks/arbitus --skillspector .benchmarks/skillspector
 
-Arbitus is optional; its arms run only when its checkout is given.
+Each external tool is optional; its arms run only when its checkout is given.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 
-from benchmarks.arms import ArbitusArm, Arm, DirectArm, OursArm
+from benchmarks.arms import ArbitusArm, Arm, DirectArm, OursArm, SkillSpectorArm
 from benchmarks.cases import Case
 from benchmarks.corpus import ALL_CASES, LATENCY_CASE
 from benchmarks.report import LatencyResult, render
@@ -34,6 +34,9 @@ def main() -> None:
     if args.arbitus:
         arms += [ArbitusArm.starter(args.arbitus), ArbitusArm.tuned(args.arbitus, TUNED_RULES)]
         externals["Arbitus"] = args.arbitus
+    if args.skillspector:
+        arms += [SkillSpectorArm.strict(args.skillspector), SkillSpectorArm.warn(args.skillspector)]
+        externals["SkillSpector"] = args.skillspector
     cases = [c for c in ALL_CASES if not args.only or c.id.startswith(tuple(args.only))]
     verdicts, latency = asyncio.run(_run(arms, cases, args.latency_samples))
     _write(args.out, arms, cases, verdicts, latency, externals)
@@ -42,6 +45,7 @@ def main() -> None:
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m benchmarks", description=__doc__)
     parser.add_argument("--arbitus", type=Path, help="Arbitus checkout, built")
+    parser.add_argument("--skillspector", type=Path, help="SkillSpector checkout, installed")
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "benchmarks/results")
     parser.add_argument("--latency-samples", type=int, default=300, help="0 skips latency")
     parser.add_argument("--only", nargs="*", help="run only case ids with these prefixes")
