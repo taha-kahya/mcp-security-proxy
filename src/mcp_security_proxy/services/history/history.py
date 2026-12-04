@@ -1,22 +1,30 @@
 """History: task-scoped operation history and committed security signals.
 
-Each task's history is one State record, so a snapshot is always internally
-consistent and its version identifies exactly what a decision was based on.
-Operations move from `pending` (reserved before dispatch) to `completed`,
-`failed`, or `unknown`. History records what was authorized and what
-happened; it is not a free-form log and does not infer intent.
+Each task's history is one State log (ADR 0029): every operation and signal
+is an entry, in the order it was recorded, and the log's version identifies
+exactly what a decision was based on. Operations move from `pending`
+(reserved before dispatch) to `completed`, `failed`, or `unknown`. History
+records what was authorized and what happened; it is not a free-form log and
+does not infer intent.
 
-Updates retry on version conflicts. Callers that must decide and reserve
-against the same snapshot serialize per task themselves (the proxy does),
-because a retry here re-applies the change to newer history without
-re-deciding.
+A write appends or replaces only its own entries, and History keeps each
+task's decoded history in memory, so neither depends on how long the history
+is. The copy is checked against the log's version before every use, and
+read again only when another writer changed the log.
+
+History serializes its own work per task. Callers that must decide and
+reserve against the same snapshot still serialize per task themselves (the
+proxy does), because History cannot know which snapshot a decision used.
 """
 
 from __future__ import annotations
 
+import asyncio
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from uuid import uuid4
 
@@ -29,21 +37,28 @@ from mcp_security_proxy.sdk import (
     ToolId,
 )
 from mcp_security_proxy.services.history.codec import (
+    OPERATION_ENTRY,
+    legacy_entries,
+    operation_entry,
     operation_from_json,
-    operation_to_json,
+    signal_entry,
     signal_from_json,
-    signal_to_json,
 )
 from mcp_security_proxy.services.state import (
-    Change,
+    Deletion,
+    LogChange,
     StateStore,
     StateUnavailableError,
     TaskRef,
     UpdateResult,
+    VersionedLog,
+    Write,
 )
 
 HISTORY_OWNER = "history"
-_KEY = "task"
+_LOG = "events"
+# Before ADR 0029, a task's whole history was one record under this key.
+_LEGACY_KEY = "task"
 _MAX_ATTEMPTS = 50
 
 Clock = Callable[[], datetime]
@@ -54,68 +69,102 @@ class UnknownOperationError(KeyError):
 
 
 @dataclass(frozen=True)
-class _TaskDocument:
+class _Edit:
+    """Log entries to write, and how to update the copy in memory once written."""
+
+    append: tuple[Any, ...] = ()
+    replace: Mapping[int, Any] = field(default_factory=dict)
+    commit: Callable[[], None] = lambda: None
+
+
+@dataclass
+class _TaskHistory:
+    """One task's history as committed, decoded from its log.
+
+    Mutated only through an `_Edit` whose write was applied. Snapshots share
+    its tuples, which are replaced, never changed, so a snapshot stays as it
+    was taken.
+    """
+
+    version: int = 0
+    length: int = 0
     operations: tuple[OperationRecord, ...] = ()
     signals: tuple[Signal, ...] = ()
+    # operation id -> (its position in the log, its index in `operations`)
+    places: dict[str, tuple[int, int]] = field(default_factory=dict)
 
     @classmethod
-    def from_json(cls, data: Mapping[str, Any] | None) -> _TaskDocument:
-        if data is None:
-            return cls()
-        return cls(
-            operations=tuple(operation_from_json(item) for item in data["operations"]),
-            signals=tuple(signal_from_json(item) for item in data["signals"]),
+    def from_log(cls, log: VersionedLog) -> _TaskHistory:
+        history = cls(version=log.version, length=len(log.entries))
+        operations: list[OperationRecord] = []
+        signals: list[Signal] = []
+        for position, entry in enumerate(log.entries):
+            if entry["kind"] == OPERATION_ENTRY:
+                record = operation_from_json(entry["record"])
+                history.places[record.operation_id] = (position, len(operations))
+                operations.append(record)
+            else:
+                signals.append(signal_from_json(entry["record"]))
+        history.operations, history.signals = tuple(operations), tuple(signals)
+        return history
+
+    def snapshot(self, task_id: str) -> HistorySnapshot:
+        return HistorySnapshot(
+            task_id=task_id,
+            version=self.version,
+            operations=self.operations,
+            signals=self.signals,
         )
 
-    def to_json(self) -> dict[str, Any]:
-        return {
-            "operations": [operation_to_json(record) for record in self.operations],
-            "signals": [signal_to_json(signal) for signal in self.signals],
-        }
+    def add_operation(self, record: OperationRecord) -> _Edit:
+        place = (self.length, len(self.operations))
 
-    def with_operation(self, record: OperationRecord) -> _TaskDocument:
-        return replace(self, operations=(*self.operations, record))
+        def commit() -> None:
+            self.places[record.operation_id] = place
+            self.operations = (*self.operations, record)
 
-    def with_status(self, operation_id: str, status: OperationStatus) -> _TaskDocument:
-        if all(record.operation_id != operation_id for record in self.operations):
-            raise UnknownOperationError(operation_id)
-        return replace(
-            self,
-            operations=tuple(
-                replace(record, status=status) if record.operation_id == operation_id else record
-                for record in self.operations
-            ),
-        )
+        return _Edit(append=(operation_entry(record),), commit=commit)
 
-    def with_signals(self, signals: Iterable[Signal]) -> _TaskDocument:
-        return replace(self, signals=(*self.signals, *signals))
+    def set_statuses(self, statuses: Mapping[str, OperationStatus]) -> _Edit:
+        updated: dict[int, OperationRecord] = {}
+        entries: dict[int, Any] = {}
+        for operation_id, status in statuses.items():
+            if operation_id not in self.places:
+                raise UnknownOperationError(operation_id)
+            position, index = self.places[operation_id]
+            updated[index] = replace(self.operations[index], status=status)
+            entries[position] = operation_entry(updated[index])
 
-    def with_pending_marked_unknown(self) -> _TaskDocument:
-        return replace(
-            self,
-            operations=tuple(
-                replace(record, status=OperationStatus.UNKNOWN)
-                if record.status is OperationStatus.PENDING
-                else record
-                for record in self.operations
-            ),
-        )
+        def commit() -> None:
+            operations = list(self.operations)
+            for index, record in updated.items():
+                operations[index] = record
+            self.operations = tuple(operations)
+
+        return _Edit(replace=entries, commit=commit)
+
+    def add_signals(self, signals: Sequence[Signal]) -> _Edit:
+        def commit() -> None:
+            self.signals = (*self.signals, *signals)
+
+        return _Edit(append=tuple(signal_entry(s) for s in signals), commit=commit)
+
+    def apply(self, edit: _Edit) -> None:
+        edit.commit()
+        self.length += len(edit.append)
+        self.version += 1
 
 
 class History:
     def __init__(self, state: StateStore, clock: Clock = lambda: datetime.now(UTC)) -> None:
         self._state = state
         self._clock = clock
+        self._tasks: dict[TaskRef, _TaskHistory] = {}
+        self._locks: defaultdict[TaskRef, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def snapshot(self, task: TaskRef) -> HistorySnapshot:
-        stored = await self._state.read(task.scope(HISTORY_OWNER), _KEY)
-        document = _TaskDocument.from_json(stored.value)
-        return HistorySnapshot(
-            task_id=task.task_id,
-            version=stored.version,
-            operations=document.operations,
-            signals=document.signals,
-        )
+        async with self._locks[task]:
+            return (await self._load(task)).snapshot(task.task_id)
 
     async def reserve(
         self, task: TaskRef, *, correlation_id: str, tool_id: ToolId, action: Action
@@ -129,14 +178,14 @@ class History:
             status=OperationStatus.PENDING,
             started_at=self._clock(),
         )
-        await self._update(task, lambda document: document.with_operation(record))
+        await self._write(task, lambda history: history.add_operation(record))
         return record
 
     async def finish(self, task: TaskRef, operation_id: str, status: OperationStatus) -> None:
-        await self._update(task, lambda document: document.with_status(operation_id, status))
+        await self._write(task, lambda history: history.set_statuses({operation_id: status}))
 
     async def record_signals(
-        self, task: TaskRef, signals: Iterable[Signal], *, alongside: Sequence[Change] = ()
+        self, task: TaskRef, signals: Iterable[Signal], *, alongside: Sequence[Write] = ()
     ) -> UpdateResult:
         """Append `signals` and apply `alongside` in one atomic update, so
         neither is stored without the other.
@@ -147,16 +196,30 @@ class History:
         signals, alongside = tuple(signals), tuple(alongside)
         if not signals:
             return await self._state.apply(alongside) if alongside else UpdateResult(applied=True)
-        scope = task.scope(HISTORY_OWNER)
-        for _ in range(_MAX_ATTEMPTS):
-            stored = await self._state.read(scope, _KEY)
-            updated = _TaskDocument.from_json(stored.value).with_signals(signals)
+        return await self._write(task, lambda history: history.add_signals(signals), alongside)
+
+    async def migrate_legacy(self) -> int:
+        """At startup, before recovery: rewrite each history stored as one
+        record (before ADR 0029) as a log, deleting the record in the same
+        update. Returns how many tasks were migrated."""
+        migrated = 0
+        for scope in await self._state.scopes(HISTORY_OWNER):
+            legacy = await self._state.read(scope, _LEGACY_KEY)
+            if not legacy.exists:
+                continue
+            if await self._state.log_version(scope, _LOG) != 0:
+                raise StateUnavailableError(f"history for {scope} is stored in both formats")
+            entries = tuple(legacy_entries(legacy.value))
             result = await self._state.apply(
-                [Change(scope, _KEY, stored.version, updated.to_json()), *alongside]
+                [
+                    LogChange(scope, _LOG, 0, append=entries),
+                    Deletion(scope, _LEGACY_KEY, legacy.version),
+                ]
             )
-            if result.applied or any(c.scope != scope for c in result.conflicts):
-                return result
-        raise StateUnavailableError(f"history for {task} stayed contended; update abandoned")
+            if not result.applied:
+                raise StateUnavailableError(f"history for {scope} changed during migration")
+            migrated += 1
+        return migrated
 
     async def recover_interrupted(self) -> int:
         """At startup: operations still pending were cut off by a restart, so
@@ -165,21 +228,44 @@ class History:
         for scope in await self._state.scopes(HISTORY_OWNER):
             task = TaskRef(scope.principal_id, scope.task_id)
             snapshot = await self.snapshot(task)
-            if any(op.status is OperationStatus.PENDING for op in snapshot.operations):
-                await self._update(task, _TaskDocument.with_pending_marked_unknown)
+            pending = {
+                op.operation_id: OperationStatus.UNKNOWN
+                for op in snapshot.operations
+                if op.status is OperationStatus.PENDING
+            }
+            if pending:
+                await self._write(task, partial(_TaskHistory.set_statuses, statuses=pending))
                 recovered += 1
         return recovered
 
-    async def _update(
-        self, task: TaskRef, mutate: Callable[[_TaskDocument], _TaskDocument]
-    ) -> None:
+    async def _write(
+        self,
+        task: TaskRef,
+        plan: Callable[[_TaskHistory], _Edit],
+        alongside: Sequence[Write] = (),
+    ) -> UpdateResult:
         scope = task.scope(HISTORY_OWNER)
-        for _ in range(_MAX_ATTEMPTS):
-            stored = await self._state.read(scope, _KEY)
-            updated = mutate(_TaskDocument.from_json(stored.value))
-            result = await self._state.compare_and_set(
-                scope, _KEY, stored.version, updated.to_json()
-            )
-            if result.applied:
-                return
+        async with self._locks[task]:
+            for _ in range(_MAX_ATTEMPTS):
+                history = await self._load(task)
+                edit = plan(history)
+                change = LogChange(scope, _LOG, history.version, edit.append, edit.replace)
+                result = await self._state.apply([change, *alongside])
+                if result.applied:
+                    history.apply(edit)
+                    return result
+                if any(c.scope != scope for c in result.conflicts):
+                    return result
+                # Another writer changed the log: read it again and re-plan.
+                self._tasks.pop(task, None)
         raise StateUnavailableError(f"history for {task} stayed contended; update abandoned")
+
+    async def _load(self, task: TaskRef) -> _TaskHistory:
+        """The task's history, read from State only when the copy is stale."""
+        scope = task.scope(HISTORY_OWNER)
+        cached = self._tasks.get(task)
+        if cached is not None and cached.version == await self._state.log_version(scope, _LOG):
+            return cached
+        loaded = _TaskHistory.from_log(await self._state.read_log(scope, _LOG))
+        self._tasks[task] = loaded
+        return loaded

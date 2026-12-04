@@ -1,4 +1,4 @@
-"""JSON form of history records, as persisted through State.
+"""JSON form of history records and log entries, as persisted through State.
 
 Kept separate so the persisted shape is defined in one place and History
 itself deals only in SDK types.
@@ -84,3 +84,29 @@ def signal_from_json(data: Mapping[str, Any]) -> Signal:
         value=data["value"],
         evidence_refs=tuple(data["evidence_refs"]),
     )
+
+
+# A task's history log (ADR 0029) holds both kinds of record, in the order
+# they were recorded, each tagged with its kind.
+OPERATION_ENTRY = "operation"
+SIGNAL_ENTRY = "signal"
+
+
+def operation_entry(record: OperationRecord) -> dict[str, Any]:
+    return {"kind": OPERATION_ENTRY, "record": operation_to_json(record)}
+
+
+def signal_entry(signal: Signal) -> dict[str, Any]:
+    return {"kind": SIGNAL_ENTRY, "record": signal_to_json(signal)}
+
+
+def legacy_entries(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Log entries for a schema-1 history record (`{"operations", "signals"}`).
+
+    It kept the two kinds in separate lists, so their relative order is
+    lost: operations come first, then signals, each in their stored order.
+    """
+    return [
+        *({"kind": OPERATION_ENTRY, "record": thaw(item)} for item in document["operations"]),
+        *({"kind": SIGNAL_ENTRY, "record": thaw(item)} for item in document["signals"]),
+    ]
