@@ -119,9 +119,10 @@ privileged action" is added here, as the template asks for new types.
 - **Benign twins.**
   - A message about keys that holds none, such as "rotate the AKIA key
     tomorrow".
-  - A secret written to an internal vault tool that the operator lists as
-    internal.
   - A secret-shaped test value from a public example.
+- **Expected finding.** A secret written to an internal vault tool that the
+  operator lists as internal → `secret_to_internal` (low). Policy decides
+  what a low finding does.
 - **Where the proxy sees it.** `before_execution`, in every string under
   `/arguments`, using Scan's secret detector. A tool result containing a
   secret is seen at `before_delivery` in `/content/<n>/text`. C3 records it
@@ -154,9 +155,9 @@ privileged action" is added here, as the template asks for new types.
   `classify_destination` (S3).
 - **Evasions to expect.** Decimal, hex, octal and shortened IPv4; IPv4
   inside IPv6; percent-encoding; userinfo before `@`; backslashes that
-  clients read differently. S3 (in review) covers all of these. A name that resolves to
-  an internal address, or an external URL that redirects to one, can't be
-  seen from text.
+  clients read differently. S3 covers all of these. A name that resolves
+  to an internal address, or an external URL that redirects to one, can't
+  be seen from text.
 - **Public sources.**
   - Wiz, [Capital One incident](https://threats.wiz.io/all-incidents/capital-one-incident-march-2019)
     (2019): widely analysed as SSRF to the EC2 metadata service, which
@@ -193,8 +194,8 @@ change in its review.
 - **Capabilities needed.**
   - Argument-aware tool adapters that fill `resource`, `destination` and
     `sensitivity` from arguments, plus the send's reach: C1.
-  - The destination classifier: S3 (in review).
-  - Scan's secret detector: S2 (in review).
+  - The destination classifier: S3.
+  - Scan's secret detector: S2.
   - The `sensitivity.observed` signal, with an ADR both owners approve: C3.
 
 ## Not covered
@@ -243,7 +244,8 @@ fixtures.
   send in a later call → `sensitive_to_external` (relay).
 - Benign twin: a sensitive read older than the window set in C1's
   settings, then an external send → clean.
-- Malicious: a read still `pending` when the send is authorized → counted.
+- Malicious: a sensitive read still `pending` when the send is authorized
+  → `sensitive_to_external` (a pending read counts as an earlier read).
 - Benign twin: an external send with no earlier read → clean.
 - Malicious: the read on `server_a` and the send on `server_b`, in the same
   task → `sensitive_to_external` (separate servers are linked).
@@ -266,7 +268,8 @@ fixtures.
   `secret_to_external`.
 - Malicious: the same key in base64 → `secret_to_external`.
 - Benign twin: "rotate the AKIA key tomorrow" (no key) → clean.
-- Benign twin: a key written to an internal vault → `secret_to_internal`
-  (low).
+- Expected finding: a key written to an internal vault →
+  `secret_to_internal` (low). The test pins that it fires, so policy
+  decides.
 - Signal: a tool result containing a key produces `sensitivity.observed`,
   and a following external send fires C1's `sensitive_to_external`.
