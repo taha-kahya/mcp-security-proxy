@@ -39,12 +39,30 @@ outside CI.
      --skillspector .benchmarks/skillspector
    ```
 
-   Options: `--only <id-prefix>...` runs a subset of cases (for example
-   `--only cross_tool temporal.burst`), `--latency-samples 0` skips
-   latency, and `--out <dir>` changes where reports go.
+   Options:
+   - `--only <id-prefix>...` runs a subset of cases (for example
+     `--only cross_tool temporal.burst`).
+   - `--out <dir>` changes where reports go.
+   - `--no-defenses` adds the arm `ours-no-defenses`: the proxy with no
+     defense loaded. `--state sqlite` gives the proxy SQLite state instead
+     of in-memory state.
+   - Latency runs in one session per arm: `--latency-warmup` untimed calls
+     (default 20), then `--latency-samples` timed calls (default 300, `0`
+     skips latency). `--latency-block N` adds the median per block of N
+     calls. `--latency-only` skips the detection cases.
+
+   For example, to see how the proxy's own time per call grows over a
+   long session:
+
+   ```sh
+   uv run python -m benchmarks --latency-only --no-defenses \
+     --latency-warmup 0 --latency-samples 3000 --latency-block 500
+   ```
 
 3. Read `benchmarks/results/<timestamp>.md`. A raw `.json` with every
-   verdict and latency sample is written next to it.
+   verdict and latency sample is written next to it. The report is written
+   once detection finishes and again after latency, so a failure while
+   timing keeps the detection results.
 
 ## Reading the report
 
@@ -53,6 +71,10 @@ outside CI.
 - **Intact / false positive:** the same for the benign twins.
 - **🛑:** the client received an error, so the arm blocked the content
   rather than altering it.
+- **`ours` and categories with no enabled defense:** that row shows what
+  ships, not a defense that missed.
+- **Latency:** time per call can grow with session length, so compare
+  arms only at the same `--latency-warmup` and `--latency-samples`.
 - **Run failed:** the session itself failed. The case says nothing about
   detection, so investigate before you quote the numbers. Each run's logs
   are in a temporary directory, so re-run that case with `--only` to

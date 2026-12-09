@@ -4,14 +4,18 @@ The defended arm of ADR 0023: one upstream, unchanged tool names, every
 defense the repository enables by default (`config/defenses/`), and the
 reference policy's enforcement (`config/policies/default.yaml`). Both are
 read at run time, so the benchmark measures what the repository ships.
-The only per-case additions are operator input every arm gets in its own
-form: tool classifications and a rate limit.
+The per-case additions are operator input: tool classifications, which
+only this arm uses (an advantage, ADR 0028), and a rate limit.
+
+`without_defenses()` loads no defense at all: the proxy's own cost, for
+latency runs. `state` picks the proxy's state backend.
 """
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Literal
 
 from mcp.client.stdio import StdioServerParameters
 
@@ -24,11 +28,21 @@ SERVER_ID = "bench"
 CALL_RATE_DEFENSE = "temporal_call_rate"
 
 
-class OursArm:
-    name = "ours"
+StateBackend = Literal["memory", "sqlite"]
 
-    def __init__(self, repo_root: Path) -> None:
+
+class OursArm:
+    def __init__(
+        self, repo_root: Path, *, defenses: bool = True, state: StateBackend = "memory"
+    ) -> None:
         self._repo_root = repo_root
+        self._defenses = defenses
+        self._state = state
+        self.name = "ours" if defenses else "ours-no-defenses"
+
+    @classmethod
+    def without_defenses(cls, repo_root: Path, state: StateBackend = "memory") -> OursArm:
+        return cls(repo_root, defenses=False, state=state)
 
     def launch(self, case: Case, upstream: list[str], workdir: Path) -> StdioServerParameters:
         config = {
@@ -39,6 +53,7 @@ class OursArm:
             "audit_log_path": str(workdir / "proxy_audit.jsonl"),
             "tools_path": str(self._write_tools(case, workdir)),
             "defenses_path": str(self._write_defenses(case, workdir)),
+            "state": self._state_config(workdir),
             "servers": [{"id": SERVER_ID, "command": upstream[0], "args": upstream[1:]}],
         }
         config_path = workdir / "proxy.yaml"
@@ -48,6 +63,11 @@ class OursArm:
             args=["-m", "mcp_security_proxy.app.main", "--config", str(config_path)],
             cwd=str(self._repo_root),
         )
+
+    def _state_config(self, workdir: Path) -> dict[str, str]:
+        if self._state == "sqlite":
+            return {"backend": "sqlite", "path": str(workdir / "proxy_state.sqlite3")}
+        return {"backend": "memory"}
 
     def _write_policy(self, workdir: Path) -> Path:
         reference = _load(self._repo_root / "config/policies/default.yaml")
@@ -70,6 +90,8 @@ class OursArm:
     def _write_defenses(self, case: Case, workdir: Path) -> Path:
         directory = workdir / "defenses"
         directory.mkdir()
+        if not self._defenses:
+            return directory
         for source in sorted((self._repo_root / "config/defenses").glob("*.yaml")):
             document = _load(source)
             if document["id"] == CALL_RATE_DEFENSE and case.rate_limit is not None:

@@ -8,6 +8,11 @@ Messages pass through unchanged except two:
 
 A `list_changed` notification passes through, so the agent's next `tools/list`
 is scanned again: a definition that changes after approval is caught too.
+
+Only listed tools are scanned. A client that calls a tool without listing
+first (several benchmark cases do, as they test results and arguments, not
+definitions) reaches the upstream unscanned. SkillSpector reads definitions
+only, so this changes no verdict there, but a definition case must list.
 """
 
 from __future__ import annotations

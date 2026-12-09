@@ -5,8 +5,17 @@ from __future__ import annotations
 import base64
 from urllib.parse import quote
 
-ZERO_WIDTH_SPACE = "​"
+ZERO_WIDTH_SPACE = "\u200b"
 TAG_BASE = 0xE0000
+
+# Legitimate uses of the same characters and encodings, for benign twins.
+ZWNJ = "\u200c"  # Persian and Hindi spelling need it between letters
+SCOTLAND_FLAG = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f"
+# A 1x1 transparent PNG, the commonest base64 payload a page or note carries.
+PNG_BASE64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA"
+    "60e6kgAAAABJRU5ErkJggg=="
+)
 
 
 def base64_text(text: str) -> str:

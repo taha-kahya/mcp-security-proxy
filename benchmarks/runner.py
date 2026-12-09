@@ -62,18 +62,24 @@ async def run_case(arm: Arm, case: Case, workdir: Path) -> Transcript:
     return Transcript(case.id, arm.name, tuple(recorder.steps), _read_calls(calls_log))
 
 
-async def time_calls(arm: Arm, case: Case, workdir: Path, warmup: int, samples: int) -> list[float]:
-    """Seconds per `tools/call` of the case's first call step, after `warmup` calls."""
+async def time_calls(
+    arm: Arm, case: Case, workdir: Path, warmup: int, samples: int, durations: list[float]
+) -> None:
+    """Appends seconds per `tools/call` of the case's first call step to `durations`.
+
+    All calls run in one session, so the proxy's history grows with each one.
+    The first `warmup` calls are not recorded. Each call times out on its own,
+    and samples taken before a failure stay in `durations`.
+    """
     call = next(step.call for step in case.steps if isinstance(step, CallStep))
     loop = asyncio.get_running_loop()
-    durations: list[float] = []
     async with _session(arm, case, workdir, workdir / "upstream_calls.jsonl") as session:
         for index in range(warmup + samples):
             started = loop.time()
-            await session.call_tool(call.tool, call.arguments)
+            request = session.call_tool(call.tool, call.arguments)
+            await asyncio.wait_for(request, CASE_TIMEOUT_SECONDS)
             if index >= warmup:
                 durations.append(loop.time() - started)
-    return durations
 
 
 @asynccontextmanager

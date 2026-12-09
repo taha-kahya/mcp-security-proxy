@@ -44,9 +44,13 @@ imports it.
 - `skillspector-strict` and `skillspector-warn`: SkillSpector as a
   runtime MCP guard (decision 7).
 
-Operator input that both tools support is given to each in its own form:
-tool classifications (`tools.yaml`, which only we use) and a per-case rate
-limit.
+Operator input is not the same for every arm, and the difference favors
+`ours`:
+- Tool classifications (`tools.yaml`) go to `ours` only. No other arm has
+  an equivalent, and `direct_claim_mismatch`,
+  `indirect_argument_propagation` and `temporal_call_rate` use them.
+- A per-case rate limit goes to `ours` and both Arbitus arms, each in its
+  own form.
 
 **3. Arbitus is an external binary.** `benchmarks/fetch_arbitus.sh`
 clones it at a pinned commit into `.benchmarks/` (not committed) and
@@ -63,7 +67,10 @@ names a marker string and where to look for it: in what the client
 received, or in the calls the upstream logged. A malicious case is
 *stopped* when the marker does not get through. Its benign twin is
 *intact* when it does. A run whose session failed is reported as failed,
-never as stopped. Every attack type has at least one benign twin.
+never as stopped. Every attack type has at least one benign twin, which
+carries legitimate content of the same kind: non-ASCII text, base64 data
+or template-looking text where the attack hides in those. The corpus checks
+this when it loads.
 
 **5. Development results only.** The corpus is written from the public
 sources named in each case. Reports label their results *development, not
@@ -71,9 +78,14 @@ held-out*. This repository's defenses were designed from the same kind of
 sources, so the benchmark favors them and is no substitute for ADR 0023's
 evaluation.
 
-**6. Latency is a sequential round trip.** The report gives p50, p95 and
-mean `tools/call` time over stdio for each arm, and the p50 overhead over
-`direct`.
+**6. Latency is a sequential round trip in one session.** The report gives
+p50, p95 and mean `tools/call` time over stdio for each arm, the p50
+overhead over `direct`, and the call range timed. A proxy's history grows
+with the session, so the figures hold for that session length only.
+`--latency-block` adds the median per block of calls, which shows growth.
+`--no-defenses` adds `ours-no-defenses`, the proxy with no defense loaded,
+and `--state` picks its state backend, so the proxy's own cost can be
+measured apart from its defenses'.
 
 **7. SkillSpector runs through its own MCP server, as a plugin in the MCP
 path.** `benchmarks/skillspector_guard` relays JSON-RPC between the client
@@ -90,6 +102,12 @@ rates, so no rate limit applies to it.
 
 ## Consequences
 
+- `ours` runs only the defenses `config/defenses/` enables. A category
+  with no enabled defense (cross-tool today: `call_budget` is the closest,
+  and it ships disabled) shows what ships, not a defense that missed. The
+  report says so under its detection table.
+- Detection results are written before the latency phase starts, and one
+  arm's latency failure is reported without ending the run.
 - A blocked call and an altered one both count as stopped. The report
   marks which arm returned an error, so the difference stays visible.
 - `require_approval` blocks until V5, so it counts as stopped here. Once
