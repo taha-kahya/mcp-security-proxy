@@ -131,6 +131,10 @@ counts from whatever history already exists. See
 [`src/mcp_security_proxy/defenses/samples/call_budget`](src/mcp_security_proxy/defenses/samples/call_budget)
 for the defense itself, which the test and e2e suites exercise directly.
 
+Before upgrading, stop the proxy and copy `proxy_state.sqlite3`: a new
+version may migrate it in place, and older versions then refuse it
+([ADR 0029](docs/decisions/0029-append-only-history-log.md)).
+
 Both reference configs use the policy in
 [`config/policies/default.yaml`](config/policies/default.yaml): all of
 `server_a`, most of `server_b`, `server_b__send_message` visible but

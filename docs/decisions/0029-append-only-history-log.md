@@ -20,15 +20,17 @@ the task's history, and a task cost O(n²). The task is the principal (ADR
 0017), so a history never resets while the proxy runs, and with SQLite it
 outlives restarts.
 
-The gateway benchmark measured this (one session, no defenses, median per
-block of 500 calls):
+The gateway benchmark measured this in one run (one session, no defenses,
+median per block of 500 calls). Absolute figures vary between runs and
+machines, so the figures below are all from that run; the growth is what
+repeats:
 
 | Calls | 1–10 | 1–500 | 501–1000 | 2501–3000 |
 |---|---|---|---|---|
 | in-memory state | 1.98 ms | 9.0 ms | 29.3 ms | 101.2 ms |
 
-With SQLite state it reached 96 ms by about call 1,400. A profile of 2,000
-calls attributed 106 s of 172 s to `freeze()` and 51 s to decoding
+In the same run, with SQLite state, it reached 96 ms by about call 1,400.
+A profile of 2,000 calls attributed 106 s of 172 s to `freeze()` and 51 s to decoding
 operations. Defenses added about 1.7 ms in total.
 
 History must stay complete: nothing in this change removes or summarizes
@@ -83,8 +85,12 @@ file is refused by older proxies, because they don't know the schema, so
 they can't silently ignore the logs. Before restart recovery,
 `History.migrate_legacy()` rewrites each old one-record history as a log
 and deletes the old record, both in one `apply`. A migrated log restarts
-at version 1. The proxy logs how many tasks it migrated, so audit records
-from before the upgrade can still be told apart.
+at version 1, so a `state_version` seen before the upgrade can repeat after
+it. The proxy logs a warning with how many tasks it migrated; that warning
+is the only marker of the upgrade.
+
+The migration is one-way: operators copy the state file before upgrading,
+which is the only way to roll back (Getting started, README).
 
 ## Alternatives considered
 
@@ -102,12 +108,21 @@ from before the upgrade can still be told apart.
 
 ## Consequences
 
-- A call's History cost no longer depends on how many calls came before it.
-  Defenses that scan `operations` themselves (`call_budget` counts every
+- A call no longer decodes, re-encodes or rewrites the stored history, so
+  its State cost doesn't depend on how many calls came before it. The copy
+  in memory still builds a new tuple of references on each write, which is
+  O(n) but takes microseconds at the measured sizes.
+- Measured after the change, with the shipped defenses, in one session of
+  3,000 calls, the median per block of 500 calls stayed between 1.07 and
+  1.10 ms; on `main` it grew from 5.5 ms to 60.2 ms.
+- Defenses that scan `operations` themselves (`call_budget` counts every
   operation) are still O(n), but they loop over records already in memory,
   in microseconds.
 - Memory grows with total history: about 200 MB per million operations,
-  across all tasks.
+  across all tasks. History never drops a task's copy or lock, and restart
+  recovery loads every task, so with SQLite the memory at startup is roughly
+  the whole history. Dropping idle tasks' copies is a follow-up: `_load()`
+  already reads a task again when it isn't cached.
 - State's contract tests cover logs on both adapters. History's tests cover
   migration from a schema-1 file.
 - ADR 0017's note that each history is one record that grows without bound
