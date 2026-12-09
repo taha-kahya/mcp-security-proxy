@@ -20,18 +20,28 @@ the task's history, and a task cost O(n²). The task is the principal (ADR
 0017), so a history never resets while the proxy runs, and with SQLite it
 outlives restarts.
 
-The gateway benchmark measured this in one run (one session, no defenses,
-median per block of 500 calls). Absolute figures vary between runs and
-machines, so the figures below are all from that run; the growth is what
-repeats:
+The gateway benchmark (ADR 0028, on the `feat/benchmark` branch until it
+merges) shows this. Each figure below is the
+median ms per block of 500 calls in one session, on one machine, with the
+proxy's arms `ours-no-defenses` (no defense loaded) and `ours` (the shipped
+defenses). Absolute figures vary between runs and machines; the growth is
+what repeats. On `main`, in-memory state:
 
-| Calls | 1–10 | 1–500 | 501–1000 | 2501–3000 |
-|---|---|---|---|---|
-| in-memory state | 1.98 ms | 9.0 ms | 29.3 ms | 101.2 ms |
+```sh
+uv run python -m benchmarks --latency-only --no-defenses \
+  --latency-warmup 0 --latency-samples 3000 --latency-block 500
+```
 
-In the same run, with SQLite state, it reached 96 ms by about call 1,400.
-A profile of 2,000 calls attributed 106 s of 172 s to `freeze()` and 51 s to decoding
-operations. Defenses added about 1.7 ms in total.
+| Calls | 1–500 | 501–1000 | 1001–1500 | 1501–2000 | 2001–2500 | 2501–3000 |
+|---|---|---|---|---|---|---|
+| no defenses | 14.0 | 37.1 | 58.6 | 88.3 | 109.2 | 98.9 |
+| shipped defenses | 11.4 | 37.8 | 122.5 | 89.9 | 102.3 | 135.1 |
+
+With `--state sqlite --latency-samples 2000`, it grew from 14.9 ms to
+96.9 ms without defenses and from 19.5 ms to 114.6 ms with them. The
+growth is the proxy's own: it is the same with no defense loaded. A
+separate profile of 2,000 calls attributed 106 s of 172 s to `freeze()`
+and 51 s to decoding operations.
 
 History must stay complete: nothing in this change removes or summarizes
 records.
@@ -112,9 +122,11 @@ which is the only way to roll back (Getting started, README).
   its State cost doesn't depend on how many calls came before it. The copy
   in memory still builds a new tuple of references on each write, which is
   O(n) but takes microseconds at the measured sizes.
-- Measured after the change, with the shipped defenses, in one session of
-  3,000 calls, the median per block of 500 calls stayed between 1.07 and
-  1.10 ms; on `main` it grew from 5.5 ms to 60.2 ms.
+- Measured after the change with the same commands, the median per block
+  of 500 calls stays flat: with in-memory state, 1.57–1.64 ms without
+  defenses and 1.88–2.00 ms with them over 3,000 calls; with SQLite,
+  2.28–2.51 ms and 2.90–3.04 ms over 2,000 calls. The no-proxy baseline
+  was about 0.26 ms.
 - Defenses that scan `operations` themselves (`call_budget` counts every
   operation) are still O(n), but they loop over records already in memory,
   in microseconds.
