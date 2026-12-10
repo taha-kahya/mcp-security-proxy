@@ -74,6 +74,7 @@ nav:
   - Attacks:
       - attacks/direct.md
       - attacks/indirect.md
+      - attacks/cross-tool.md
       - attacks/temporal.md
       - attacks/environment.md
   - Decisions:
