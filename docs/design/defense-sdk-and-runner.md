@@ -76,7 +76,9 @@ and tuples (`sdk.freeze`).
   `method`, `server_id`, `payload`, `timestamp`, `content` (typed blocks with
   `Provenance`), `tool_id`, `action`, `contract_version` (`"1"`).
 - **Context** — `principal`, `task_id`, `policy_version`,
-  `state_version` (the history version), `tool_version` (definition
+  `state_version` (the history version; it restarts at 1 when an old
+  state file is migrated, ADR 0029, so don't treat it as unique across an
+  upgrade), `tool_version` (definition
   digest), `signals` (earlier signals in this inspection, limited to
   required types), plus `registry`, `history`, `policy`,
   `private_state`, and `scan`, each raising `CapabilityNotGrantedError`

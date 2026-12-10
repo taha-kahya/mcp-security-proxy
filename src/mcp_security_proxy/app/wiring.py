@@ -225,6 +225,13 @@ def warn_about_principal_mismatches(
 
 
 async def _recover_history(history: History) -> None:
+    migrated = await history.migrate_legacy()
+    if migrated:
+        logger.warning(
+            "%d task(s) had history in the old single-record format; rewritten as logs "
+            "(ADR 0029), and their history versions restart at 1",
+            migrated,
+        )
     recovered = await history.recover_interrupted()
     if recovered:
         logger.warning(

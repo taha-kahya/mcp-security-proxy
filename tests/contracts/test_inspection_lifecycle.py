@@ -243,6 +243,9 @@ class _BrokenState(InMemoryStateStore):
     async def read(self, scope: Scope, key: str) -> Any:
         raise StateUnavailableError("disk gone")
 
+    async def log_version(self, scope: Scope, log: str) -> int:
+        raise StateUnavailableError("disk gone")
+
 
 async def test_unavailable_state_refuses_the_call_before_dispatch() -> None:
     upstream = FakeUpstream()
