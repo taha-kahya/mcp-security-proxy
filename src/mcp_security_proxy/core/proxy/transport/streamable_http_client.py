@@ -10,10 +10,12 @@ for V1 -- see 0008.
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from mcp import ClientSession
 from mcp.client.session import MessageHandlerFnT
@@ -66,7 +68,13 @@ async def spawn_streamable_http_upstream(
     port: int,
     url: str,
     message_handler: MessageHandlerFnT | None = None,
+    *,
+    env: dict[str, str] | None = None,
+    cwd: Path | None = None,
 ) -> AsyncIterator[ClientSession]:
+    """The child inherits the proxy's whole environment, with `env` entries
+    added on top; `cwd` is its working directory (the proxy's own when
+    omitted)."""
     await asyncio.to_thread(ensure_port_free, host, port)
 
     # stdout/stderr must never be inherited: if the proxy's own agent-facing
@@ -78,6 +86,8 @@ async def spawn_streamable_http_upstream(
         *args,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
+        env={**os.environ, **env} if env is not None else None,
+        cwd=cwd,
     )
     try:
         await asyncio.to_thread(wait_until_listening, lambda: process.returncode, host, port)
