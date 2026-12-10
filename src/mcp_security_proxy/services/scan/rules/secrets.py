@@ -27,7 +27,16 @@ _FORMATS: tuple[tuple[str, re.Pattern[str], Confidence], ...] = (
     ("anthropic_api_key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"), Confidence.HIGH),
     (
         "openai_api_key",
-        re.compile(r"\bsk-(?!ant-)(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}"),
+        # Hyphenated names ("sk-checkbox-wrapper-large") also start with "sk-".
+        # A key has a digit early on, and either a prefix only keys use or an
+        # unbroken run of 20 characters ("sk-or-v1-<hex>" has both parts).
+        # The bounds keep the scan linear.
+        re.compile(
+            r"\bsk-(?!ant-)(?:"
+            r"(?:proj|svcacct|admin)-(?=[A-Za-z_-]{0,64}[0-9])[A-Za-z0-9_-]{20,}"
+            r"|(?:[a-z0-9]{1,12}-){0,2}(?=[A-Za-z]{0,64}[0-9])[A-Za-z0-9]{20,}"
+            r")"
+        ),
         Confidence.MEDIUM,
     ),
     (
