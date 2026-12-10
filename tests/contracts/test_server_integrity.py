@@ -58,9 +58,24 @@ def test_a_missing_pinned_file_stops_startup(tmp_path: Path) -> None:
         check_server(_server(str(tmp_path / "gone.py"), "0" * 64))
 
 
-def test_an_unpinned_server_is_reported_and_launched_as_configured() -> None:
+def test_an_unpinned_bare_name_is_reported_and_launched_as_configured() -> None:
     result = check_server(_server("python"))
     assert result.status is Integrity.UNPINNED and result.command == "python"
+
+
+def test_an_unpinned_path_is_launched_as_an_absolute_path_without_following_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _script(tmp_path)
+    link = tmp_path / "link.py"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks need extra privileges on this platform")
+    monkeypatch.chdir(tmp_path)
+    result = check_server(_server("./link.py"))
+    assert result.status is Integrity.UNPINNED
+    assert result.command == str(link.absolute())
 
 
 def test_a_bare_command_is_resolved_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
