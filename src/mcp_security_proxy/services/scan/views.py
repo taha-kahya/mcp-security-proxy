@@ -40,6 +40,8 @@ MIN_BASE64_LENGTH = 16
 # Characters with no visible glyph that are not format characters (Cf).
 _FILLERS = frozenset("\u034f\u115f\u1160\u3164\uffa0")
 _KEPT_CONTROLS = frozenset("\t\n\r")
+# The letters `re.IGNORECASE` matches as ASCII that `str.lower` leaves alone.
+_IGNORECASE_EXTRAS = str.maketrans({"\u0130": "i", "\u0131": "i", "\u017f": "s"})
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 # Anything normalization might change: outside printable ASCII and kept controls.
 _SPECIAL_RUN = re.compile(r"[^\x20-\x7e\t\n\r]+")
@@ -122,6 +124,13 @@ class View:
     @property
     def is_folded(self) -> bool:
         return self.text != self.base
+
+    @cached_property
+    def lowered(self) -> str:
+        """`text` in lower case, holding every ASCII word that a pattern with
+        `re.IGNORECASE` can match in `text`. Positions may differ from `text`."""
+        text = self.text if self.text.isascii() else self.text.translate(_IGNORECASE_EXTRAS)
+        return text.lower()
 
     def locate(self, start: int, end: int) -> Located:
         src_start, src_end = self.index_map[start], self.index_map[end - 1] + 1
@@ -235,6 +244,8 @@ class TextViews:
 
     def _tag_segments(self) -> Iterator[Segment]:
         """Tag characters mirror ASCII (U+E0041 is an invisible `A`)."""
+        if self.text.isascii():
+            return
         for match in _TAG_RUN.finditer(self.text):
             decoded = "".join(
                 chr(ord(char) - _TAG_OFFSET)
