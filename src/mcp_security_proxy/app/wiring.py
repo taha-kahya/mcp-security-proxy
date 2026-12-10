@@ -79,10 +79,19 @@ def _connect_upstream(
     """`command` is what to launch: for a pinned server, the file that was hashed."""
     handler = notifications.handler(upstream.id)
     if upstream.transport == "stdio":
-        return connect_stdio_upstream(command, upstream.args, handler)
+        return connect_stdio_upstream(
+            command, upstream.args, handler, env=upstream.env, cwd=upstream.cwd
+        )
     assert upstream.port is not None and upstream.url is not None  # enforced by config validation
     return spawn_streamable_http_upstream(
-        command, upstream.args, upstream.host, upstream.port, upstream.url, handler
+        command,
+        upstream.args,
+        upstream.host,
+        upstream.port,
+        upstream.url,
+        handler,
+        env=upstream.env,
+        cwd=upstream.cwd,
     )
 
 
@@ -216,6 +225,13 @@ def warn_about_principal_mismatches(
 
 
 async def _recover_history(history: History) -> None:
+    migrated = await history.migrate_legacy()
+    if migrated:
+        logger.warning(
+            "%d task(s) had history in the old single-record format; rewritten as logs "
+            "(ADR 0029), and their history versions restart at 1",
+            migrated,
+        )
     recovered = await history.recover_interrupted()
     if recovered:
         logger.warning(

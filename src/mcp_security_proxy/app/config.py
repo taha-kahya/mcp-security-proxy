@@ -1,9 +1,9 @@
 """Proxy configuration schema and YAML loading.
 
-Relative paths (`policy_path`, `audit_log_path`, `tools_path`,
-`defenses_path`, `state.path`, `scan.classifier.model_dir`) resolve
-against the working directory the proxy is started from, the same as the
-mock servers' `--audit-log` arguments.
+Relative paths (`policy_path`, `audit_log_path`, `tools_path`, `defenses_path`,
+`state.path`, `scan.classifier.model_dir`, and a server's `cwd`) resolve against
+the working directory the proxy is started from, the same as the mock servers'
+`--audit-log` arguments.
 """
 
 from __future__ import annotations
@@ -33,6 +33,15 @@ class UpstreamServerConfig(BaseModel):
     # SHA-256 of the file `command` launches, lowercase hex; startup fails on a
     # mismatch (plan MR E1, `app.integrity`).
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # Extra environment variables for the launched upstream. Omitted means the
+    # defaults below; given, the entries are added on top of them (and win on a
+    # clash). stdio children start from the MCP SDK's filtered environment;
+    # spawned Streamable HTTP children start from the proxy's whole environment.
+    env: dict[str, str] | None = None
+    # Working directory of the launched upstream. Omitted means the proxy's own.
+    # A `command` with a path separator is made absolute by the proxy (against its own
+    # working directory), not looked up in `cwd`.
+    cwd: Path | None = None
 
     @model_validator(mode="after")
     def _require_connection_info_for_http(self) -> UpstreamServerConfig:

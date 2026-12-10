@@ -50,7 +50,9 @@ class Integrity(StrEnum):
 class ServerIntegrity:
     server_id: str
     status: Integrity
-    # The file to launch: the one that was hashed when verified.
+    # What to launch: the file that was hashed when verified; for an unpinned
+    # server, `command` as given, except that a path with a separator is made
+    # absolute so a server `cwd` cannot redirect it.
     command: str
 
 
@@ -77,9 +79,20 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _launch_command(command: str) -> str:
+    """An unpinned `command` with a path separator, made absolute against the proxy's
+    working directory (symlinks kept, as in `resolve_command`).
+
+    A relative path handed to the child is looked up inside the child's `cwd` on
+    POSIX, so without this a server `cwd` would change which file runs. A bare
+    name stays as given and is looked up on `PATH`.
+    """
+    return str(Path(command).absolute()) if Path(command).name != command else command
+
+
 def check_server(upstream: UpstreamServerConfig) -> ServerIntegrity:
     if upstream.sha256 is None:
-        return ServerIntegrity(upstream.id, Integrity.UNPINNED, upstream.command)
+        return ServerIntegrity(upstream.id, Integrity.UNPINNED, _launch_command(upstream.command))
     path = resolve_command(upstream.command)
     if path is None:
         raise ServerIntegrityError(

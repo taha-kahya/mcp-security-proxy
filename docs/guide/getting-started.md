@@ -53,6 +53,8 @@ The proxy appends its audit log to `proxy_audit.jsonl` in the working directory.
 
 Both configurations also keep each task's History in `proxy_state.sqlite3`, which survives restarts. Only one proxy process may use a given state file; a second one refuses to start. For a fresh History, stop the proxy and delete the file, or set `state: {backend: memory}` in the configuration.
 
+When you upgrade, stop the proxy and copy the state file before starting the new version. A new version may migrate the file in place, and older versions refuse a migrated file, so the copy is the only way to roll back. The migration to the append-only history log ([ADR 0029](../decisions/0029-append-only-history-log.md)) is one of these.
+
 ## Connect a client
 
 Most MCP hosts accept a server entry with a command and arguments. For the stdio configuration, point the entry at the proxy, with the repository as the working directory:
