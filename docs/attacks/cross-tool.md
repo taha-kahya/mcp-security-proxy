@@ -119,13 +119,19 @@ privileged action" is added here, as the template asks for new types.
 - **Benign twins.**
   - A message about keys that holds none, such as "rotate the AKIA key
     tomorrow".
-  - A secret-shaped test value from a public example.
-- **Expected finding.** A secret written to an internal vault tool that the
-  operator lists as internal → `secret_to_internal` (low). Policy decides
-  what a low finding does.
+  - A commit hash, an image or other encoded data that only looks random.
+- **Expected findings.**
+  - A secret written to a vault through a `write` tool →
+    `secret_in_read_or_write` (low). Policy decides what a low finding does.
+  - A key from public documentation, sent in a message → `secret_sent`. It has
+    the format of a live key, and nothing in the text proves it isn't one.
+  - A long hyphenated name starting with `sk-`, such as the CSS class
+    `sk-estimator-checkbox-wrapper`, sent in a message → `secret_sent`. This
+    is a false positive: Scan's pattern for OpenAI keys is loose. The fix
+    belongs in Scan, not in the defense.
 - **Where the proxy sees it.** `before_execution`, in every string under
   `/arguments`, using Scan's secret detector. A tool result containing a
-  secret is seen at `before_delivery` in `/content/<n>/text`. C3 records it
+  secret is seen at `before_delivery` in `/content/<n>/text`. C5 records it
   there as a `sensitivity.observed` signal, which C1 then treats as a
   sensitive read.
 - **Evasions to expect.** Base64 or percent-encoding (Scan decodes these);
@@ -179,10 +185,11 @@ change in its review.
 | `cross_tool_exfiltration.unclassified_after_sensitive` | Read, then send | History, Registry | medium | C1 |
 | `cross_tool_destination.metadata` | Internal endpoints | Destination classifier | high | C2 |
 | `cross_tool_destination.internal` | Internal endpoints | Destination classifier | medium | C2 |
-| `cross_tool_secret_egress.secret_to_external` | Secret in arguments | Scan, adapter fields | high | C3 |
-| `cross_tool_secret_egress.secret_to_internal` | Secret in arguments | Scan, adapter fields | low | C3 |
+| `cross_tool_secret_egress.secret_sent` | Secret in arguments of a `send` | Scan, operation | high | C3 |
+| `cross_tool_secret_egress.secret_unknown_reach` | Secret in arguments of an `execute` or unclassified tool | Scan, operation | medium | C3 |
+| `cross_tool_secret_egress.secret_in_read_or_write` | Secret in arguments of a `read` or `write` | Scan, operation | low | C3 |
 
-- **Signals.** C3 produces `sensitivity.observed` when a tool result
+- **Signals.** C5 produces `sensitivity.observed` when a tool result
   contains a secret, and C1 consumes it as a sensitive read. A provenance
   signal ("this result was untrusted content") would let a rule cover
   "untrusted read, then a privileged action". It has no MR yet. When a
@@ -196,7 +203,7 @@ change in its review.
     `sensitivity` from arguments, plus the send's reach: C1.
   - The destination classifier: S3.
   - Scan's secret detector: S2.
-  - The `sensitivity.observed` signal, with an ADR both owners approve: C3.
+  - The `sensitivity.observed` signal, with an ADR both owners approve: C5.
 
 ## Not covered
 
@@ -217,6 +224,12 @@ change in its review.
   sensitive read came first.
 - **Where a name resolves, and redirects.** These are left to egress network
   policy (S3's limits).
+- **Where a secret goes.** C3 grades by the tool's operation alone. Until C5
+  uses the destinations C1 adds, a secret sent to an internal recipient is
+  still high, and one written to a public place through a `write` tool is
+  only recorded.
+- **Secrets split across arguments or calls, or in a format Scan doesn't
+  know.**
 - **Activity across tasks.** History is per task, and the rule window is
   bounded, so a read in one task and a send in another aren't linked.
 
@@ -264,12 +277,17 @@ fixtures.
 
 **C3: `cross_tool_secret_egress`**
 
-- Malicious: `send_message(message="key: AKIA…")` to an external recipient →
-  `secret_to_external`.
-- Malicious: the same key in base64 → `secret_to_external`.
-- Benign twin: "rotate the AKIA key tomorrow" (no key) → clean.
-- Expected finding: a key written to an internal vault →
-  `secret_to_internal` (low). The test pins that it fires, so policy
-  decides.
-- Signal: a tool result containing a key produces `sensitivity.observed`,
+- Malicious: `send_message(message="key: AKIA…")` → `secret_sent`.
+- Malicious: the same key in base64 or percent-encoded, in a nested value, or
+  as an argument name → `secret_sent`.
+- Malicious: the same key in a call to an unclassified tool →
+  `secret_unknown_reach`.
+- Benign twins: "rotate the AKIA key tomorrow" (no key), base64 prose, an
+  image, a commit hash, a percent-encoded URL → clean.
+- Expected finding: a key written to a vault → `secret_in_read_or_write`
+  (low). The test pins that it fires, so policy decides.
+
+**C5: the `sensitivity.observed` signal**
+
+- Malicious: a tool result containing a key produces `sensitivity.observed`,
   and a following external send fires C1's `sensitive_to_external`.

