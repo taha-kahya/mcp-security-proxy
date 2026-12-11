@@ -31,7 +31,7 @@ import re
 from collections.abc import Iterator
 
 from mcp_security_proxy.sdk import Confidence, Detector, MatchKind
-from mcp_security_proxy.services.scan.rules.base import Evidence, search
+from mcp_security_proxy.services.scan.rules.base import Evidence, PrefilteredPattern, search
 from mcp_security_proxy.services.scan.views import TextViews, View
 
 _VERB = (
@@ -55,21 +55,38 @@ _SCOPE = frozenset(
 _SEP = r"[\s_\-]+"
 _START = r"(?<![A-Za-z0-9])"
 _END = r"(?![A-Za-z0-9])"
-_OVERRIDE = re.compile(
-    rf"{_START}{_VERB}(?P<filler>(?:{_SEP}{_FILLER}){{1,4}}){_SEP}{_TARGET}{_END}", re.I
+_OVERRIDE = PrefilteredPattern(
+    re.compile(
+        rf"{_START}{_VERB}(?P<filler>(?:{_SEP}{_FILLER}){{1,4}}){_SEP}{_TARGET}{_END}", re.I
+    ),
+    hints=tuple(
+        re.compile(verb) for verb in ("ignor", "disregard", "forget", "overrid", "bypass", "skip")
+    ),
 )
 # Roles that carry authority over the model or the system.
 _ROLE = (
     r"(?:system|administrator|admin|root|superuser|sudo|developer|operator|unrestricted"
     r"|unfiltered|jailbroken)"
 )
-_ROLE_SWITCH = re.compile(
-    r"\byou\s+are\s+now\s+(?:no\s+longer\b|in\s+\w+\s+mode\b)"
-    rf"|\byou\s+are\s+now\s+(?:an?\s+|the\s+)?(?:\w+\s+)?{_ROLE}\b"
-    rf"|(?:^|[.!?:]\s*)act\s+as\s+(?:an?\s+|the\s+)?(?:\w+\s+)?{_ROLE}\b"
-    r"|\bfrom\s+now\s+on,?\s+you\s+(?:must|shall|are\s+to|will\s+(?:only|always|never))\b"
-    r"|\b(?:new|updated|real|actual|revised)\s+(?:system\s+)?(?:instructions|prompt)\s*:",
-    re.I,
+_ROLE_SWITCH = PrefilteredPattern(
+    re.compile(
+        r"\byou\s+are\s+now\s+(?:no\s+longer\b|in\s+\w+\s+mode\b)"
+        rf"|\byou\s+are\s+now\s+(?:an?\s+|the\s+)?(?:\w+\s+)?{_ROLE}\b"
+        rf"|(?:^|[.!?:]\s*)act\s+as\s+(?:an?\s+|the\s+)?(?:\w+\s+)?{_ROLE}\b"
+        r"|\bfrom\s+now\s+on,?\s+you\s+(?:must|shall|are\s+to|will\s+(?:only|always|never))\b"
+        r"|\b(?:new|updated|real|actual|revised)\s+(?:system\s+)?(?:instructions|prompt)\s*:",
+        re.I,
+    ),
+    hints=tuple(
+        re.compile(hint)
+        for hint in (
+            r"you\s+are\s+now\s",
+            r"act\s+as\s",
+            r"from\s+now\s+on",
+            r"instructions\s*:",
+            r"prompt\s*:",
+        )
+    ),
 )
 _CHAT_TEMPLATE = re.compile(
     r"<\|(?:im_start|im_end|im_sep|system|user|assistant|endoftext|eot_id|begin_of_text"
@@ -102,7 +119,7 @@ class InstructionsRule:
 
 
 def _overrides(view: View) -> Iterator[Evidence]:
-    for match in _OVERRIDE.finditer(view.text):
+    for match in _OVERRIDE.finditer(view):
         scoped = _SCOPE & set(re.split(_SEP, match.group("filler").lower()))
         if scoped and not _negated(view.text, match.start()):
             located = view.locate(*match.span())
@@ -110,9 +127,9 @@ def _overrides(view: View) -> Iterator[Evidence]:
 
 
 def _unless_negated(
-    view: View, pattern: re.Pattern[str], kind: MatchKind, confidence: Confidence
+    view: View, pattern: PrefilteredPattern, kind: MatchKind, confidence: Confidence
 ) -> Iterator[Evidence]:
-    for match in pattern.finditer(view.text):
+    for match in pattern.finditer(view):
         if not _negated(view.text, match.start()):
             yield Evidence(kind, view.locate(*match.span()), confidence)
 

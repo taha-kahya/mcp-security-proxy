@@ -55,6 +55,15 @@ and returns a `ScanResult` of `ScanMatch`es. SDK version 1.0.0 → 1.1.0.
   previous"), and a negation in front suppresses them. Role switches,
   chat-template tokens and fake authority markers complete the list.
   Reworded injections are left to the classifier stage.
+- **Slow patterns have a prefilter** (added after acceptance). Secrets,
+  instruction overrides and role switches are searched for only when text
+  that every match contains is present, such as `AKIA` or `sk-`. The
+  prefilter skips work and never decides: a new alternative in one of these
+  patterns needs its own hint, and
+  `tests/contracts/test_scan_prefilters.py` compares the results with and
+  without it. On a 10 KB argument each detector takes about 0.4 ms, down
+  from 1.3 to 1.8 ms (Apple M5, Python 3.12). Text that contains a hint
+  still pays for the full pattern.
 - **Severity by context, in the defense.** A concealed instruction is
   high; a plain one in a tool result is low (results quote such phrases);
   in tool metadata, plain phrases belong to D3.
