@@ -137,7 +137,6 @@ flowchart LR
   S2 --> C3
   S3 --> C2
   S3 --> E2
-  C1 --> C2
   C1 --> C5
   C3 --> C5
   C3 --> C4
@@ -190,8 +189,8 @@ that can start as soon as S1 merges.
 | I3 | core, skill | Sends errors and notifications through inspection and extends I1 to them. | I1 | — |
 | I4 | core, skill | Proxies the server's initialize `instructions`, prompts and resources, each through its own inspection stage and never forwarded uninspected by default, and extends I1 to them ([ADR 0023](../decisions/0023-evaluation-readiness-and-transparent-mode.md), decision 7). | I1 | — |
 | C0 | docs | Describes cross-tool attacks such as read-then-exfiltrate, with public examples and their benign twins. | S1 | — |
-| C1 ★ | core, skill | Teaches tool adapters to read resource, destination and sensitivity from arguments, and flags a sensitive read followed by an external send. | S1 only | C2 · C5 |
-| C2 | skill | Flags calls whose destination is internal or a cloud metadata endpoint. | C1 · S3 | — |
+| C1 ★ | core, skill | Teaches tool adapters to read resource, destination and sensitivity from arguments, and flags a sensitive read followed by an external send. | S1 only | C5 |
+| C2 | skill | Flags calls whose destination is internal or a cloud metadata endpoint, in any argument that is an address. | S3 | — |
 | C3 | skill | Flags secrets in outgoing arguments, graded by what the operator says the tool does. | S2 | C4 · C5 |
 | C4 | core | Lets policy redact the flagged parts of calls and results instead of blocking them. | C3 | — |
 | C5 | ADR, skill | Records a signal when a response contains a secret, so C1 treats that read as sensitive, and grades C3 by destination. | C1 · C3 | — |
@@ -205,7 +204,8 @@ that can start as soon as S1 merges.
 ### Coordination
 
 - **C5 was split from C3**, so the secret rule, which needs only S2, doesn't
-  wait for C1's adapters. ADR 0024 calls the signal C3's.
+  wait for C1's adapters. C2 doesn't either: it checks every argument that
+  is an address. ADR 0024 calls the signal C3's.
 - **C5's signal** is a contract between producer and consumer; the Cross-tool
   and Indirect owners both approve its ADR.
 - **Shared core files.** D5 and C4 both change Guard and policy enforcement,
