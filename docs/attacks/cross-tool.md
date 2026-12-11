@@ -172,10 +172,11 @@ privileged action" is added here, as the template asks for new types.
 
 ## Detection
 
-Rule ids are planned. C1's rules follow the design proposed for C1 and may
-change in its review.
+C2 and C3 are built. C1's rule ids are planned: they follow the design
+proposed for C1 and may change in its review. See
+[Cross-tool defenses: progress](../design/cross-tool-progress.md).
 
-| Rule (planned id) | Attack | Evidence it uses | Severity | MR |
+| Rule | Attack | Evidence it uses | Severity | MR |
 | --- | --- | --- | --- | --- |
 | `cross_tool_exfiltration.sensitive_to_external` | Read, then send | History, adapter fields | high | C1 |
 | `cross_tool_exfiltration.sensitive_to_unknown_reach` | Read, then send | History, adapter fields | medium | C1 |
