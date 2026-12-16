@@ -87,6 +87,14 @@ defenses run whatever this one decides; `indirect_result_injection` still
 catches hidden and known-phrase injections, and cross-tool checks still
 judge where data goes.
 
+## Audit records
+
+Each inspection summary in the audit log has `scan_versions`: the exact
+scanners that inspection used. For this classifier the string names the
+model, its pinned revision, the window and overlap, the threshold and its
+status, for example `...+threshold=0.99/provisional`. Use it to tell which
+decisions came from a provisional threshold.
+
 ## Provisional vs validated thresholds
 
 `threshold_status: provisional` makes the proxy log a warning at startup.

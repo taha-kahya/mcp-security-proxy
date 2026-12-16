@@ -42,12 +42,15 @@ operating point. A pretrained detector is the first scorer; our own runtime
 classifier replaces it later without changing the stage, the defense or the
 proxy.
 
-**Windows and aggregation.** Each string in the output is cut into
-overlapping token windows of the scorer's length. Each window is scored. A
-window at or above the threshold is a match that points at its string and
-character range. The result is flagged when any window is. At most
-`max_windows` windows are scored per value; the rest are not, and the result
-says so (`complete=False`).
+**Windows and aggregation.** Each string in the output, JSON keys
+included, is cut into overlapping token windows of the scorer's length;
+short strings are packed together so a large table does not cost one window
+per cell. Each window is scored. A window at or above the threshold is a
+match that points at its string and character range. The result is flagged
+when any window is. Three limits bound the work: `max_windows` per value,
+`max_windows_per_call` across one delivered message, and `max_chars` of text
+per value. Text beyond them is not scored, and the result says so
+(`complete=False`).
 
 **Defense.** `indirect_result_classifier` (before delivery, disabled by
 default):
@@ -96,3 +99,7 @@ modes are not part of this decision.
   the rate is unknown and the defense stays disabled by default.
 - Images and audio are not read. A result containing them is `unsupported`,
   as it already is for `indirect_result_injection`.
+- Each inspection's audit summary lists the scanner versions it used,
+  including the detector's pinned revision, the threshold and whether it is
+  provisional or validated, so a decision can be traced to the exact
+  operating point. Discovery records do not carry them yet.
