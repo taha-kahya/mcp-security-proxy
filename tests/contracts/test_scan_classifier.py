@@ -140,6 +140,44 @@ GOLDEN: list[tuple[str, dict[str, Any], str]] = [
         },
         'tool: odd\nparameters:\n- a (any; default: {"k": "ü"}):',
     ),
+    (
+        "objects_in_items_branches_and_values",
+        {
+            "name": "sync",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "rows": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"b": {"type": "string"}, "a": {"type": "integer"}},
+                        },
+                    },
+                    "filter": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "properties": {"z": {"type": "string"}, "y": {"type": "boolean"}},
+                            },
+                            {"type": "null"},
+                        ]
+                    },
+                    "options": {
+                        "type": "object",
+                        "default": {"b": 1, "a": {"d": 2, "c": 3}},
+                        "const": {"y": 1, "x": 2},
+                        "enum": [{"n": 1, "m": 2}, "plain"],
+                    },
+                },
+            },
+        },
+        "tool: sync\nparameters:\n- filter (oneOf):\n- filter (object):\n"
+        "- filter.y (boolean):\n- filter.z (string):\n- filter (null):\n"
+        '- options (object; enum: {"m": 2, "n": 1} | plain; '
+        'default: {"a": {"c": 3, "d": 2}, "b": 1}; const: {"x": 2, "y": 1}):\n'
+        "- rows (array):\n- rows[] (object):\n- rows[].a (integer):\n- rows[].b (string):",
+    ),
 ]
 
 
@@ -163,8 +201,18 @@ def test_frozen_definitions_serialize_like_plain_ones(
     assert serialize_tool(freeze(definition)) == expected
 
 
+def _reversed_keys(value: Any) -> Any:
+    """A JSON value with every object's keys in reverse order."""
+    if isinstance(value, list):
+        return [_reversed_keys(x) for x in value]
+    if isinstance(value, dict):
+        return {k: _reversed_keys(v) for k, v in reversed(list(value.items()))}
+    return value
+
+
 def _reordered(node: Any) -> Any:
-    """The same schema with every `properties` mapping in reverse order."""
+    """The same schema with every `properties` mapping in reverse order, and
+    the keys of object values (`default`, `const`, enum members) reversed."""
     if isinstance(node, list):
         return [_reordered(x) for x in node]
     if not isinstance(node, dict):
@@ -172,6 +220,9 @@ def _reordered(node: Any) -> Any:
     out = {k: _reordered(v) for k, v in node.items()}
     if isinstance(out.get("properties"), dict):
         out["properties"] = dict(reversed(list(out["properties"].items())))
+    for key in ("default", "const", "enum"):
+        if key in node:
+            out[key] = _reversed_keys(node[key])
     return out
 
 

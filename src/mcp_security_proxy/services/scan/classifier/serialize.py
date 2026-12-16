@@ -17,12 +17,14 @@ order) at every level, whatever order the server sent. JSON object order
 carries no meaning, and the checkpoint's training and calibration text
 lists parameters in this order (`ser-2`; `ser-1` kept the server's order).
 Branches of `anyOf`, `oneOf` and `allOf`, tuple `items` and enum values
-keep their order: those are lists.
+keep their order: those are lists. Object values of `default`, `const`
+and `enum` are written with their keys in name order.
 
 `<path>` is the property name; a nested property is `parent.child`, an array
 element is `parent[]`, and a branch of `anyOf`, `oneOf` or `allOf` keeps the
 path of its parent. Left out, as in training: `annotations` hints,
-`outputSchema`, `_meta`, `icons`, `execution` and numeric constraints. Those
+`outputSchema`, `_meta`, `icons`, `execution`, `$defs`, `definitions`,
+`$ref` targets and numeric constraints. Those
 fields are not graded by the classifier; other Scan stages inspect them.
 
 Proxy definitions are frozen (read-only mappings, tuples), so the input is
@@ -57,7 +59,11 @@ def _type_of(node: dict[str, Any]) -> str:
 
 
 def _scalar(value: Any) -> str:
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    # Object values (a `default`, `const` or enum member) list their keys in
+    # name order too, as in the training text.
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
 def _by_name(props: dict[str, Any]) -> list[tuple[str, Any]]:
