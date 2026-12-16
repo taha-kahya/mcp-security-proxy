@@ -62,6 +62,7 @@ nav:
       - Roadmap: guide/roadmap.md
       - Benchmark results: guide/benchmark-results.md
       - Native agent benchmark: guide/native-agent-benchmark.md
+      - Runtime detector screening: guide/runtime-detector-screening.md
       - Adding a defense: guides/adding-a-defense.md
       - Transparent mode: guides/transparent-mode.md
   - Architecture:

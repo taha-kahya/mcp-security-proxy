@@ -232,7 +232,7 @@ are on the [native agent benchmark](native-agent-benchmark.md) page.
 |---|---|
 | Attacks in tool definitions | Rules on `main`. The classifier adds most of the protection here (Standard, optional) |
 | Attacks in arguments and call patterns | Rules on `main`. The call-rate defense is off by default |
-| Attacks in tool results | Rules on `main`. The classifier does not read results |
+| Attacks in tool results | Rules on `main`. The classifier does not read results. Public detectors for tool results were screened offline: [Runtime detector screening](runtime-detector-screening.md) |
 | Cross-tool attacks (secret egress, destinations) | Open PRs #48 and #51, not on `main` |
 | Structural definition attacks | **Not covered:** at most 2 of 20 stopped by any setup |
 | Server identity and environment attacks | Not measured here |
