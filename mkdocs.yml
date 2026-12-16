@@ -61,6 +61,7 @@ nav:
       - Getting started: guide/getting-started.md
       - Roadmap: guide/roadmap.md
       - Benchmark results: guide/benchmark-results.md
+      - Runtime detector screening: guide/runtime-detector-screening.md
       - Adding a defense: guides/adding-a-defense.md
       - Transparent mode: guides/transparent-mode.md
   - Architecture:
