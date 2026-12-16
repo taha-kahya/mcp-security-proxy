@@ -51,6 +51,8 @@ There are two reference configurations. Each runs the client side, the proxy and
 
 The proxy appends its audit log to `proxy_audit.jsonl` in the working directory. Each mock server writes the calls it actually received to `server_a_audit.jsonl` and `server_b_audit.jsonl`, an independent record of what reached the servers.
 
+To stop the proxy from a service manager or script, send it SIGTERM: it stops the servers it launched, then exits. Avoid `kill -9`, which can leave servers launched over HTTP running and holding their ports.
+
 Both configurations also keep each task's History in `proxy_state.sqlite3`, which survives restarts. Only one proxy process may use a given state file; a second one refuses to start. For a fresh History, stop the proxy and delete the file, or set `state: {backend: memory}` in the configuration.
 
 When you upgrade, stop the proxy and copy the state file before starting the new version. A new version may migrate the file in place, and older versions refuse a migrated file, so the copy is the only way to roll back. The migration to the append-only history log ([ADR 0029](../decisions/0029-append-only-history-log.md)) is one of these.
