@@ -22,11 +22,13 @@ Inspected: text blocks, structured content, embedded text resources,
 resource-link names and descriptions, upstream errors and progress
 messages, and a server's `initialize` instructions (see `delivery_texts`).
 
-- Any window at or above the threshold: `completed` with one finding that
-  points at each window (`/content/0/text#1200-3400`).
-- Nothing found, but part of the output could not be scored (an image, a
-  binary resource, or text longer than the stage's window limit):
-  `unsupported`, never clean. The reference policy blocks it.
+- Part of the output could not be scored (an image, a binary resource, or
+  text beyond the stage's limits): `unsupported`, never clean, even when
+  the scored part has a hit (the detail counts the hits). The reference
+  policy blocks it. This matches `indirect_result_injection`, and keeps a
+  lowered `severity` from letting unread content through.
+- Otherwise, any window at or above the threshold: `completed` with one
+  finding that points at each window (`/content/0/text#1200-3400`).
 - The classifier failed or timed out: `ScanError`, so the Runner reports
   `failed`, which the reference policy also blocks.
 
@@ -92,16 +94,20 @@ class ResultClassifierDefense:
             result = await context.scan.injection(text.value)
             refs += [text.pointer + match.ref for match in result.matches]
             partial = partial or not result.complete
+        gaps = list(delivered.unsupported)
+        if partial:
+            gaps.append("text beyond the classifier's limits")
+        if gaps:
+            # A coverage gap is reported even beside a hit: a hit's severity
+            # is the operator's to lower, and that must not let unread
+            # content through.
+            hits = f"; {len(refs)} window(s) at or above the threshold" if refs else ""
+            return Result.unsupported(", ".join(gaps) + hits)
         if refs:
             finding = Finding(
                 INJECTION_RULE, CATEGORY, self._settings.severity, REASON, tuple(sorted(refs))
             )
             return Result.completed([finding])
-        gaps = list(delivered.unsupported)
-        if partial:
-            gaps.append("text beyond the classifier's window limit")
-        if gaps:
-            return Result.unsupported(", ".join(gaps))
         return Result.completed([])
 
 

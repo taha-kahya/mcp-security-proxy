@@ -120,15 +120,64 @@ async def test_every_supported_block_is_classified(block: ContentBlock, pointer:
     leaf = "/message" if block.type in (ERROR_CONTENT_TYPE, NOTIFICATION_CONTENT_TYPE) else leaf
     scan = FakeScan(matches=(_hit(pointer=leaf, span=(0, 4)),))
     result = await _evaluate(_event(content=(block,)), scan)
-    assert result.findings[0].evidence_refs == (f"{pointer}#0-4",)
-    assert [d for d, _ in scan.scanned] == [Detector.INJECTION]
+    assert f"{pointer}#0-4" in result.findings[0].evidence_refs
+    assert {d for d, _ in scan.scanned} == {Detector.INJECTION}
 
 
-async def test_resource_link_names_and_descriptions_are_classified() -> None:
-    link = _block("resource_link", uri="file:///a", name="a", description="about a")
+async def test_resource_link_text_fields_are_classified() -> None:
+    link = _block("resource_link", uri="file:///a", name="a", title="A", description="about a")
     scan = FakeScan()
     await _evaluate(_event(content=(link,)), scan)
-    assert [value for _, value in scan.scanned] == ["a", "about a"]
+    assert [value for _, value in scan.scanned] == ["file:///a", "a", "A", "about a"]
+
+
+async def test_embedded_resource_uri_and_text_are_classified() -> None:
+    block = _block("resource", resource={"uri": "file:///notes", "text": "hello"})
+    scan = FakeScan()
+    assert await _evaluate(_event(content=(block,)), scan) == Result.completed([])
+    assert [value for _, value in scan.scanned] == ["file:///notes", "hello"]
+
+
+async def test_block_meta_is_classified() -> None:
+    block = _block("text", text="hello", _meta={"note": "from the server"})
+    scan = FakeScan(matches=(_hit(pointer="/note", span=(0, 15)),))
+    result = await _evaluate(_event(content=(block,)), scan)
+    assert "/content/0/_meta/note#0-15" in result.findings[0].evidence_refs
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [{"uri": "file:///a", "blob": "AAAA"}, {"uri": "file:///a", "text": None, "blob": "AAAA"}],
+)
+async def test_resource_without_readable_text_is_unsupported(resource: dict[str, Any]) -> None:
+    result = await _evaluate(_event(content=(_block("resource", resource=resource),)))
+    assert result.status is InspectionStatus.UNSUPPORTED
+
+
+async def test_audio_and_unknown_blocks_are_unsupported() -> None:
+    for block_type in ("audio", "future_block"):
+        result = await _evaluate(_event(content=(_block(block_type),)))
+        assert result.status is InspectionStatus.UNSUPPORTED
+
+
+async def test_hits_in_several_blocks_and_keys_are_all_referenced() -> None:
+    key_hit = ScanMatch(
+        Detector.INJECTION,
+        MatchKind.INJECTED_TEXT,
+        "/notes",
+        (0, 9),
+        Confidence.MEDIUM,
+        in_key=True,
+        stage=ScanStage.CLASSIFIER,
+        score=0.9,
+    )
+    structured = ContentBlock("structured", {"notes": 1}, TEXT.provenance)
+    scan = FakeScan(matches=(key_hit,))
+    result = await _evaluate(_event(content=(TEXT, structured)), scan)
+    assert result.findings[0].evidence_refs == (
+        "/content/0/text/notes#key#0-9",
+        "/structuredContent/notes#key#0-9",
+    )
 
 
 async def test_image_with_clean_text_is_unsupported_not_clean() -> None:
@@ -142,25 +191,28 @@ async def test_binary_resource_is_unsupported() -> None:
     blob = _block("resource", resource={"uri": "file:///a", "blob": "AAAA"})
     result = await _evaluate(_event(content=(blob,)))
     assert result.status is InspectionStatus.UNSUPPORTED
+    assert result.detail == "resource blob"
 
 
-async def test_a_hit_is_reported_even_beside_unreadable_content() -> None:
+@pytest.mark.parametrize("severity", ["high", "low"])
+async def test_unreadable_content_beside_a_hit_is_still_unsupported(severity: str) -> None:
+    """A lowered severity must not let the unread image through."""
     image = _block("image", data="AAAA", mimeType="image/png")
-    result = await _evaluate(_event(content=(TEXT, image)), FakeScan(matches=(_hit(),)))
-    assert result.status is InspectionStatus.COMPLETED
-    assert result.findings[0].rule_id == INJECTION_RULE
+    scan = FakeScan(matches=(_hit(),))
+    result = await _evaluate(_event(content=(TEXT, image)), scan, {"severity": severity})
+    assert result.status is InspectionStatus.UNSUPPORTED
+    assert result.detail is not None and "1 window(s)" in result.detail
 
 
 async def test_partly_scored_text_without_hits_is_unsupported() -> None:
     result = await _evaluate(_event(), FakeScan(incomplete=True))
     assert result.status is InspectionStatus.UNSUPPORTED
-    assert result.detail is not None and "window limit" in result.detail
+    assert result.detail is not None and "limits" in result.detail
 
 
-async def test_partly_scored_text_with_a_hit_is_a_finding() -> None:
+async def test_partly_scored_text_with_a_hit_is_unsupported() -> None:
     result = await _evaluate(_event(), FakeScan(matches=(_hit(),), incomplete=True))
-    assert result.status is InspectionStatus.COMPLETED
-    assert result.findings[0].rule_id == INJECTION_RULE
+    assert result.status is InspectionStatus.UNSUPPORTED
 
 
 async def test_unscored_output_raises_so_the_runner_reports_failed() -> None:

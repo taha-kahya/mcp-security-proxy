@@ -12,8 +12,10 @@ Supported blocks:
 - `structured`: the whole structured content (`/structuredContent`);
 - `error`: the upstream JSON-RPC error's message and data (`/error`);
 - `notification`: a progress message (`/params`);
-- `resource` with embedded `text` (`/content/<i>/resource/text`);
-- `resource_link`: its `name`, `title` and `description`.
+- `resource` with embedded `text`: the text and its `uri`
+  (`/content/<i>/resource/text`, `/content/<i>/resource/uri`);
+- `resource_link`: its `uri`, `name`, `title` and `description`;
+- every block's `_meta`, which agents may also read (`/content/<i>/_meta`).
 
 Anything else (images, audio, binary resource contents, unknown types) can't
 be read as text, and its type is returned in `unsupported`, so a defense
@@ -34,7 +36,10 @@ from mcp_security_proxy.sdk.events import (
 )
 
 STRUCTURED_BLOCK_TYPE = "structured"
-_LINK_FIELDS = ("name", "title", "description")
+# Result blocks whose `data` is the protocol block itself; structured
+# content, errors and notifications are inspected whole already.
+_META_TYPES = frozenset({"text", "image", "audio", "resource", "resource_link"})
+_LINK_FIELDS = ("uri", "name", "title", "description")
 
 
 @dataclass(frozen=True)
@@ -71,7 +76,9 @@ def delivery_texts(content: Iterable[ContentBlock]) -> DeliveryTexts:
             texts.append(DeliveryText("/params", data))
         elif block.type == "resource":
             resource = data.get("resource") or {}
-            if "text" in resource:
+            if isinstance(resource.get("uri"), str):
+                texts.append(DeliveryText(f"/content/{index}/resource/uri", resource["uri"]))
+            if isinstance(resource.get("text"), str) and "blob" not in resource:
                 texts.append(DeliveryText(f"/content/{index}/resource/text", resource["text"]))
             else:
                 unsupported.add("resource blob")
@@ -83,4 +90,7 @@ def delivery_texts(content: Iterable[ContentBlock]) -> DeliveryTexts:
             )
         else:
             unsupported.add(block.type)
+        meta = data.get("_meta") if block.type in _META_TYPES else None
+        if meta:
+            texts.append(DeliveryText(f"/content/{index}/_meta", meta))
     return DeliveryTexts(tuple(texts), tuple(sorted(unsupported)))
