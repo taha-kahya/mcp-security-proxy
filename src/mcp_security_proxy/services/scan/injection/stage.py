@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 import math
 import threading
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -27,7 +28,7 @@ from mcp_security_proxy.sdk import (
 )
 
 from ..cache import LruCache
-from ..walk import text_leaves
+from ..walk import TextLeaf, text_leaves
 from .hf_scorer import HuggingFaceScorer
 from .interfaces import InjectionScorer, OperatingPoint, Window
 
@@ -37,6 +38,8 @@ _Key = tuple[str, str, OperatingPoint]
 
 @dataclass(frozen=True)
 class InjectionStats:
+    """Counts packs and individual windows. Skipped units are a lower bound."""
+
     max_score: float | None
     windows_scored: int
     windows_skipped: int
@@ -48,6 +51,18 @@ class _Entry:
     result: ScanResult
     stats: InjectionStats
     holders: int = 0
+    call_only: bool = False
+
+
+@dataclass
+class _Budget:
+    remaining: int
+
+
+@dataclass
+class _Unit:
+    text: str
+    spans: list[tuple[TextLeaf, Window]]
 
 
 class InjectionStage:
@@ -60,10 +75,18 @@ class InjectionStage:
         *,
         min_chars: int = 1,
         max_windows: int = 64,
+        pack_chars: int = 1_000,
+        max_chars: int = 1_000_000,
+        max_windows_per_call: int = 256,
         cache_entries: int = 10000,
         timeout: float = 10.0,
     ) -> None:
-        if min_chars < 0 or max_windows < 0 or not math.isfinite(timeout) or timeout <= 0:
+        if (
+            min(min_chars, max_windows, max_chars, max_windows_per_call) < 0
+            or pack_chars < 1
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
             raise ValueError("invalid injection stage limits")
         self._scorer = scorer
         self.operating_point = operating_point
@@ -72,6 +95,10 @@ class InjectionStage:
         )
         self._min_chars = min_chars
         self._max_windows = max_windows
+        self._pack_chars = pack_chars
+        self._max_chars = max_chars
+        self._max_windows_per_call = max_windows_per_call
+        self._current: ContextVar[dict[_Key, _Entry] | None] = ContextVar("current", default=None)
         self._timeout = timeout
         self._cache: LruCache[_Entry] = LruCache(cache_entries)
         self._held: dict[_Key, _Entry] = {}
@@ -86,7 +113,8 @@ class InjectionStage:
 
     def _entry(self, value: Any) -> _Entry:
         try:
-            entry = self._lookup(self._key(value))
+            key = self._key(value)
+            entry = (self._current.get() or {}).get(key) or self._lookup(key)
         except Exception as exc:
             raise ScanError("invalid injection scan value") from exc
         if entry is None:
@@ -126,18 +154,27 @@ class InjectionStage:
             max((s.max_score for s in stats if s.max_score is not None), default=None),
             (perf_counter() - start) * 1000,
         )
+        # Call-limited results must neither poison the cache nor mask a more
+        # complete result prepared concurrently for another request.
+        token = self._current.set({**(self._current.get() or {}), **entries})
         for key, entry in entries.items():
+            if entry.call_only:
+                continue
             self._held.setdefault(key, entry).holders += 1
         try:
             yield
         finally:
-            for key in entries:
+            self._current.reset(token)
+            for key, entry in entries.items():
+                if entry.call_only:
+                    continue
                 entry = self._held[key]
                 entry.holders -= 1
                 if not entry.holders:
                     del self._held[key]
 
     async def _prepare(self, listing: dict[_Key, Any], entries: dict[_Key, _Entry]) -> None:
+        budget = _Budget(self._max_windows_per_call)
         # Keep hits even if we time out waiting for another caller.
         for key in listing:
             if (entry := self._lookup(key)) is not None:
@@ -151,43 +188,105 @@ class InjectionStage:
                 # Another request may have filled the cache while we waited.
                 entry = self._lookup(key)
                 if entry is None:
+                    if not budget.remaining:
+                        entries[key] = _Entry(
+                            ScanResult((), self.version, complete=False),
+                            InjectionStats(None, 0, 1, 0.0),
+                            call_only=True,
+                        )
+                        continue
+                    call_limited = budget.remaining < self._max_windows
                     if self._busy.locked():
                         logger.error("injection busy values=%d", len(listing) - len(entries))
                         return
                     try:
                         entry = await anyio.to_thread.run_sync(
-                            self._run, value, abandon_on_cancel=True
+                            self._run, value, budget, abandon_on_cancel=True
                         )
                     except Exception as exc:
                         logger.error("injection failed values=1 error=%s", type(exc).__name__)
                         continue
-                    self._cache.put(key, entry)
+                    if call_limited and not entry.result.complete:
+                        entry.call_only = True
+                    else:
+                        self._cache.put(key, entry)
                 entries[key] = entry
 
-    def _run(self, value: Any) -> _Entry:
+    def _run(self, value: Any, budget: _Budget) -> _Entry:
         # A cancelled worker may start late or outlive the async lock.
         if not self._busy.acquire(blocking=False):
             raise RuntimeError("scorer still busy")
         try:
-            return self._score(value)
+            return self._score(value, budget)
         finally:
             self._busy.release()
 
-    def _score(self, value: Any) -> _Entry:
-        start = perf_counter()
-        spans: list[tuple[str, Window]] = []
-        texts: list[str] = []
+    def _append(self, pack: _Unit, leaf: TextLeaf, text: str) -> bool:
+        if len(pack.text) + 1 + len(text) > self._pack_chars:
+            return False
+        candidate = pack.text + "\n" + text
+        windows = self._scorer.windows(candidate)
+        if len(windows) != 1:
+            return False
+        if windows[0] != Window(0, len(candidate)):
+            raise ValueError("invalid injection pack coverage")
+        pack.text = candidate
+        pack.spans.append((leaf, Window(0, len(text))))
+        return True
+
+    def _units(self, value: Any, limit: int) -> tuple[list[_Unit], int]:
+        units: list[_Unit] = []
+        pack: _Unit | None = None
+        remaining = self._max_chars
         skipped = 0
+        clipped = False
         for leaf in text_leaves(value):
-            if leaf.in_key or len(leaf.text) < self._min_chars or not leaf.text.strip():
+            if not leaf.text:
                 continue
-            windows = self._scorer.windows(leaf.text)
-            _check_coverage(windows, len(leaf.text))
-            remaining = self._max_windows - len(texts)
-            skipped += max(0, len(windows) - remaining)
-            for w in windows[:remaining]:
-                spans.append((leaf.pointer, w))
-                texts.append(leaf.text[w.start : w.end])
+            if not remaining:
+                clipped = True
+                break
+            text = leaf.text[:remaining]
+            remaining -= len(text)
+            clipped = len(text) < len(leaf.text)
+            if len(text) < self._min_chars or not text.strip():
+                continue
+            if pack is not None and self._append(pack, leaf, text):
+                continue
+            if len(units) >= limit:
+                return units, skipped + 1
+
+            # A multi-window leaf never shares a unit, even at its tail.
+            pack = None
+            covered = 0
+            for window in self._windows(text):
+                if not 0 <= window.start <= covered or not covered < window.end <= len(text):
+                    raise ValueError("invalid injection window")
+                covered = window.end
+                unit = _Unit(text[window.start : window.end], [(leaf, window)])
+                units.append(unit)
+                if window.start == 0 and covered == len(text) and len(text) < self._pack_chars:
+                    pack = unit
+                if len(units) == limit and covered < len(text):
+                    skipped += 1
+                    break
+            else:
+                if covered != len(text):
+                    raise ValueError("incomplete injection windows")
+        # A character cutoff can fall inside an already skipped window.
+        return units, max(skipped, int(clipped))
+
+    def _windows(self, text: str) -> Iterator[Window]:
+        # Prefer streaming when available, retaining the list-only scorer contract.
+        stream = getattr(self._scorer, "iter_windows", self._scorer.windows)
+        return iter(stream(text))
+
+    def _score(self, value: Any, budget: _Budget) -> _Entry:
+        start = perf_counter()
+        units, skipped = self._units(value, min(self._max_windows, budget.remaining))
+        texts = [unit.text for unit in units]
+        # Failed score calls also consume their allocation.
+        budget.remaining -= len(texts)
         scores = self._scorer.score(texts) if texts else []
         if len(scores) != len(texts) or not all(0 <= x <= 1 for x in scores):
             raise ValueError("invalid injection scores")
@@ -195,15 +294,17 @@ class InjectionStage:
             ScanMatch(
                 detector=Detector.INJECTION,
                 kind=MatchKind.INJECTED_TEXT,
-                pointer=pointer,
+                pointer=leaf.pointer,
+                in_key=leaf.in_key,
                 span=(w.start, w.end),
                 score=score,
                 confidence=Confidence.MEDIUM,
                 stage=ScanStage.CLASSIFIER,
                 label="above_threshold",
             )
-            for (pointer, w), score in zip(spans, scores, strict=True)
+            for unit, score in zip(units, scores, strict=True)
             if score >= self.operating_point.threshold
+            for leaf, w in unit.spans
         )
         return _Entry(
             ScanResult(matches, self.version, complete=not skipped),
@@ -211,17 +312,6 @@ class InjectionStage:
                 max(scores, default=None), len(scores), skipped, (perf_counter() - start) * 1000
             ),
         )
-
-
-def _check_coverage(windows: list[Window], length: int) -> None:
-    """A broken scorer must not turn gaps into a complete, clean result."""
-    covered = 0
-    for window in windows:
-        if not 0 <= window.start <= covered or not window.start < window.end <= length:
-            raise ValueError("invalid injection window")
-        covered = max(covered, window.end)
-    if covered != length:
-        raise ValueError("incomplete injection windows")
 
 
 def load_injection_classifier(
@@ -235,6 +325,9 @@ def load_injection_classifier(
     batch_size: int = 4,
     min_chars: int = 1,
     max_windows: int = 64,
+    pack_chars: int = 1_000,
+    max_chars: int = 1_000_000,
+    max_windows_per_call: int = 256,
     cache_entries: int = 10000,
     timeout: float = 10.0,
 ) -> InjectionStage:
@@ -252,6 +345,9 @@ def load_injection_classifier(
         operating_point,
         min_chars=min_chars,
         max_windows=max_windows,
+        max_windows_per_call=max_windows_per_call,
+        max_chars=max_chars,
+        pack_chars=pack_chars,
         cache_entries=cache_entries,
         timeout=timeout,
     )

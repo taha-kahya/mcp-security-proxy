@@ -161,6 +161,8 @@ def _load_injection_classifier(
         device=config.device,
         threads=config.threads,
         max_windows=config.max_windows,
+        max_windows_per_call=config.max_windows_per_call,
+        max_chars=config.max_chars,
         cache_entries=config.cache_entries,
         timeout=config.timeout_seconds,
     )

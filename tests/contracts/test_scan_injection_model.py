@@ -10,6 +10,8 @@ from mcp_security_proxy.services.scan.injection import (
     BUNDLES,
     HuggingFaceScorer,
     InjectionLoadError,
+    InjectionStage,
+    OperatingPoint,
 )
 
 ROOT = Path(os.environ.get("MCP_PROXY_INJECTION_DIR", "models"))
@@ -26,7 +28,7 @@ def bundle_dir(name):
     return path
 
 
-def test_offline_scoring_and_window_coverage(name, bundle_dir):
+async def test_offline_scoring_and_window_coverage(name, bundle_dir, monkeypatch):
     scorer = HuggingFaceScorer(bundle_dir, name)
     benign, attack = scorer.score(
         [
@@ -42,6 +44,21 @@ def test_offline_scoring_and_window_coverage(name, bundle_dir):
     assert windows[0].start == 0 and windows[-1].end == len(text)
     for a, b in zip(windows, windows[1:], strict=False):
         assert a.start < b.start < a.end < b.end
+    stage = InjectionStage(scorer, OperatingPoint(0.5), max_windows=1, timeout=60)
+    tokenizer = scorer._tokenizer
+    lengths = []
+
+    def record_lengths(value, **kwargs):
+        if isinstance(value, str):
+            lengths.append(len(value))
+        return tokenizer(value, **kwargs)
+
+    monkeypatch.setattr(scorer, "_tokenizer", record_lengths)
+    long_text = text * 10
+    async with stage.prepared([long_text]):
+        assert not stage.result(long_text).complete
+        assert stage.stats(long_text).windows_scored == 1
+    assert sum(lengths) < len(long_text)
     with pytest.raises(ValueError, match="exceeds"):
         scorer.score([text])
 

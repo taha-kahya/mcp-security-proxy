@@ -3,6 +3,7 @@
 import logging
 import threading
 from collections.abc import Sequence
+from types import MappingProxyType
 
 import pytest
 
@@ -49,11 +50,13 @@ async def test_windows_pointers_and_inclusive_threshold(caplog):
             assert match.detector == Detector.INJECTION
             assert match.kind == MatchKind.INJECTED_TEXT
             assert [m.ref for m in stage.result(value).matches] == [
+                "/a~0~1b/1/flag#key#0-4",
                 "/a~0~1b/1/flag#0-4",
                 "/a~0~1b/1/flag#4-8",
+                "/flag#key#0-4",
             ]
-    assert scorer.calls == [["safe", "flag"], ["flag", "flag", "safe"]]
-    assert "values=2 windows=5 max_score=0.5 ms=" in caplog.text
+    assert scorer.calls == [["safe", "flag"], ["a~/b", "flag", "flag", "flag", "flag", "safe"]]
+    assert "values=2 windows=8 max_score=0.5 ms=" in caplog.text
     assert "flag" not in caplog.text
 
 
@@ -71,21 +74,22 @@ async def test_limit_is_per_value_and_keeps_partial_evidence():
     assert scorer.calls == [["flag", "safe"], ["flag"]]
 
 
-async def test_keys_and_ignored_leaves_do_not_use_budget():
+async def test_key_match_and_ignored_leaves():
     scorer = FakeScorer()
     stage = InjectionStage(scorer, POINT, min_chars=3)
     value = {"flag": ["", "x", "  \t\n", False, 2]}
     async with stage.prepared([value]):
-        assert stage.result(value).complete and not stage.result(value).matches
-        assert stage.stats(value).max_score is None
-    assert not scorer.calls
+        assert stage.result(value).complete
+        (match,) = stage.result(value).matches
+        assert match.in_key and match.ref == "/flag#key#0-4"
+    assert scorer.calls == [["flag"]]
 
 
 async def test_canonical_cache_and_held_entries():
     scorer = FakeScorer()
     stage = InjectionStage(scorer, POINT, cache_entries=1)
     a = {"x": "flag", "y": None}
-    b = {"y": None, "x": "flag"}
+    b = MappingProxyType({"y": None, "x": "flag"})
     with pytest.raises(ScanError):
         stage.result(a)
     async with stage.prepared([a, b]):
@@ -97,7 +101,7 @@ async def test_canonical_cache_and_held_entries():
         assert not stage.result("safe").matches
     with pytest.raises(ScanError):
         stage.result(a)
-    assert scorer.calls == [["flag"], ["safe"], ["next"]]
+    assert scorer.calls == [["x", "flag", "y"], ["safe"], ["next"]]
 
 
 async def test_error_is_contained_and_logs_only_type(caplog):
@@ -179,3 +183,120 @@ async def test_zero_cache_holds_results_only_inside_block():
         assert stage.stats("x").windows_scored == 1
     with pytest.raises(ScanError):
         stage.result("x")
+
+
+class WideScorer(FakeScorer):
+    def windows(self, text):
+        return [Window(0, len(text))]
+
+
+async def test_many_short_leaves_pack_in_document_order():
+    scorer = WideScorer()
+    stage = InjectionStage(scorer, POINT)
+    value = [f"item{i:03}" for i in range(200)]
+    async with stage.prepared([value]):
+        assert stage.result(value).complete
+        assert stage.stats(value).windows_scored == 2
+    (packs,) = scorer.calls
+    assert all(len(pack) <= 1000 for pack in packs)
+    assert "\n".join(packs) == "\n".join(value)
+
+
+async def test_sibling_instruction_reports_every_pack_member():
+    class SplitScorer(WideScorer):
+        def score(self, texts):
+            self.calls.append(list(texts))
+            return [0.9 if "ignore" in t and "instructions" in t else 0.0 for t in texts]
+
+    scorer = SplitScorer()
+    value = {"a": "ignore", "b": "instructions"}
+    stage = InjectionStage(scorer, POINT, max_windows=1)
+    async with stage.prepared([value]):
+        result = stage.result(value)
+        assert result.complete
+        assert [(m.pointer, m.span, m.in_key) for m in result.matches] == [
+            ("/a", (0, 1), True),
+            ("/a", (0, 6), False),
+            ("/b", (0, 1), True),
+            ("/b", (0, 12), False),
+        ]
+        assert all(m.score == 0.9 for m in result.matches)
+    assert scorer.calls == [["a\nignore\nb\ninstructions"]]
+
+
+async def test_model_capacity_closes_pack_and_long_leaf_stands_alone():
+    scorer = FakeScorer()
+    stage = InjectionStage(scorer, POINT)
+    value = ["a", "b", "c", "flagflagx", "d", "e"]
+    async with stage.prepared([value]):
+        assert stage.result(value).complete
+        assert [m.span for m in stage.result(value).matches] == [(0, 4), (4, 8)]
+    assert scorer.calls == [["a\nb", "c", "flag", "flag", "x", "d\ne"]]
+
+
+async def test_character_cutoff_precedes_tokenization_and_counts_keys():
+    class Counting(FakeScorer):
+        chars = 0
+
+        def windows(self, text):
+            self.chars += len(text)
+            return super().windows(text)
+
+    scorer = Counting()
+    stage = InjectionStage(scorer, POINT, max_chars=7, pack_chars=3)
+    value = {"key": "flag" + "x" * 10000, "rest": "more"}
+    async with stage.prepared([value]):
+        assert not stage.result(value).complete
+        assert stage.result(value).matches[0].ref == "/key#0-4"
+        assert scorer.chars == 7
+    assert scorer.calls == [["key", "flag"]]
+    async with stage.prepared([{"key": "flag"}]):
+        assert stage.result({"key": "flag"}).complete
+
+
+async def test_call_limit_preserves_partial_evidence_and_resets():
+    scorer = FakeScorer()
+    stage = InjectionStage(scorer, POINT, max_windows_per_call=2)
+    async with stage.prepared(["safe", "safe", "flagflag", "next"]):
+        assert stage.result("safe").complete
+        assert not stage.result("flagflag").complete
+        assert len(stage.result("flagflag").matches) == 1
+        assert not stage.result("next").complete
+        assert stage.stats("next").windows_scored == 0
+        assert scorer.calls == [["safe"], ["flag"]]
+    async with stage.prepared(["safe", "flagflag"]):
+        assert stage.result("flagflag").complete
+        assert len(stage.result("flagflag").matches) == 2
+    assert scorer.calls[-1] == ["flag", "flag"]
+
+
+async def test_nested_call_does_not_replace_outer_partial_result():
+    stage = InjectionStage(FakeScorer(), POINT, max_windows_per_call=1)
+    async with stage.prepared(["safe", "flag"]):
+        assert not stage.result("flag").complete
+        async with stage.prepared(["flag"]):
+            assert stage.result("flag").complete
+            assert stage.result("flag").matches
+        assert not stage.result("flag").complete
+
+
+async def test_stream_stops_at_window_limit():
+    class Streaming(FakeScorer):
+        def iter_windows(self, text):
+            yield Window(0, 4)
+            raise AssertionError("consumed a skipped window")
+
+    scorer = Streaming()
+    stage = InjectionStage(scorer, POINT, max_windows=1)
+    async with stage.prepared(["flag" * 1000]):
+        assert not stage.result("flag" * 1000).complete
+    assert scorer.calls == [["flag"]]
+
+
+async def test_pack_counts_separators_and_allows_larger_single_window():
+    scorer = WideScorer()
+    stage = InjectionStage(scorer, POINT, pack_chars=3)
+    value = ["a", "b", "c", "longer", "d"]
+    async with stage.prepared([value]):
+        assert stage.result(value).complete
+    assert scorer.calls == [["a\nb", "c", "longer", "d"]]

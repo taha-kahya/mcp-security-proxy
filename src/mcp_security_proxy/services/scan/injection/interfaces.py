@@ -91,17 +91,18 @@ class InjectionClassifier(Protocol):
     def operating_point(self) -> OperatingPoint: ...
 
     def prepared(self, values: Iterable[Any]) -> AbstractAsyncContextManager[None]:
-        """Score every string leaf of every value (each JSON value as the
-        defense will pass it to `ScanView.injection`) and keep the results
-        readable until the block exits. A value whose scoring failed or timed
-        out is left unscored, and `result` raises `ScanError` for it."""
+        """Score string leaves, including mapping keys, in document order.
+        Values are identified by canonical_digest, so a frozen mapping and
+        an equal dict share evidence. Keep results readable until block exit.
+        Scoring failures and timeouts leave the affected value unscored."""
         ...
 
     def result(self, value: Any) -> ScanResult:
-        """Matches for `value`: one per window scored at or above the
-        threshold, `detector=INJECTION`, `kind=INJECTED_TEXT`,
-        `stage=CLASSIFIER`, `pointer` to the string leaf, `span` the window's
-        character range, `score` set. `complete=False` when windows were left
-        unscored because the value exceeded the stage's limit. Raises
-        `ScanError` for a value that was not scored."""
+        """Report INJECTION / INJECTED_TEXT matches at the CLASSIFIER stage.
+        A pack at or above threshold reports its score for every member with
+        that leaf's pointer and full scanned span. Long leaves report each
+        qualifying window's own span. Mapping keys set in_key=True.
+        Per-value character and window limits and the shared call budget
+        set complete=False when text is skipped. Unscored failures raise
+        ScanError."""
         ...

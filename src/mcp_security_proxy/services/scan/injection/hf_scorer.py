@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -63,34 +63,41 @@ class HuggingFaceScorer:
             self.version = f"{bundle.version}+window={bundle.max_tokens}+overlap={overlap}"
 
     def windows(self, text: str) -> list[Window]:
-        if not text:
-            return []
-        offsets = self._tokenizer(
-            text, add_special_tokens=False, truncation=False, return_offsets_mapping=True
-        )["offset_mapping"]
-        if len(offsets) <= self._capacity:
-            return [Window(0, len(text))]
-        result = []
-        first = start = 0
-        while first < len(offsets):
-            stop = min(first + self._capacity, len(offsets))
+        return list(self.iter_windows(text))
+
+    def iter_windows(self, text: str) -> Iterator[Window]:
+        """Probe a bounded prefix and advance only as callers request windows."""
+        start = 0
+        while start < len(text):
+            # Grow only for sparse text that might still fit in one window.
+            size = self._capacity * 4
             while True:
-                end = len(text) if stop == len(offsets) else offsets[stop - 1][1]
-                # A slice starting inside a word may acquire extra tokens.
-                ids = self._tokenizer(text[start:end], add_special_tokens=False, truncation=False)[
+                prefix = text[start : start + size]
+                offsets = self._tokenizer(
+                    prefix, add_special_tokens=False, truncation=False, return_offsets_mapping=True
+                )["offset_mapping"]
+                if len(offsets) > self._capacity:
+                    break
+                if start + len(prefix) == len(text):
+                    yield Window(start, len(text))
+                    return
+                size *= 2
+
+            stop = self._capacity
+            while stop > 0:
+                end = offsets[stop - 1][1]
+                # A slice ending inside a word may acquire extra tokens.
+                ids = self._tokenizer(prefix[:end], add_special_tokens=False, truncation=False)[
                     "input_ids"
                 ]
-                if len(ids) <= self._capacity:
+                if end and len(ids) <= self._capacity:
                     break
-                stop -= len(ids) - self._capacity
-                if stop <= first:
-                    raise ValueError("cannot fit a character in the model window")
-            result.append(Window(start, end))
-            if end == len(text):
-                break
-            first = max(first + 1, stop - self._overlap)
-            start = min(end, offsets[first][0])
-        return result
+                stop -= max(1, len(ids) - self._capacity)
+            else:
+                raise ValueError("cannot fit a character in the model window")
+            yield Window(start, start + end)
+            first = max(1, stop - self._overlap)
+            start += max(1, min(end, offsets[first][0]))
 
     def score(self, texts: Sequence[str]) -> list[float]:
         scores: list[float] = []

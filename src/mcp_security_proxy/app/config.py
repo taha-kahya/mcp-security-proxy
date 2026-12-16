@@ -127,6 +127,10 @@ class InjectionClassifierConfig(BaseModel):
     # Windows beyond this many per value are not scored, and the value is
     # reported as only partly scanned.
     max_windows: int = Field(default=64, ge=1)
+    # Across all values of one delivered message.
+    max_windows_per_call: int = Field(default=256, ge=1)
+    # Characters read per value; text beyond it is not scored.
+    max_chars: int = Field(default=1_000_000, ge=1)
     cache_entries: int = Field(default=10_000, ge=1)
     # Scoring that takes longer is abandoned and the result fails closed.
     timeout_seconds: float = Field(default=10.0, gt=0)
