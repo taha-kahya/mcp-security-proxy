@@ -34,8 +34,8 @@ from .hf_scorer import HuggingFaceScorer
 from .interfaces import InjectionScorer, OperatingPoint, Window
 
 logger = logging.getLogger(__name__)
-# Windows per scorer call; a cancelled worker stops between calls.
-_SCORE_CHUNK = 4
+# Fallback for scorers without a declared batch size.
+_DEFAULT_SCORE_CHUNK = 4
 _Key = tuple[str, str, OperatingPoint]
 
 
@@ -66,6 +66,11 @@ class _Budget:
 class _Unit:
     text: str
     spans: list[tuple[TextLeaf, Window]]
+
+
+def _check_cancel(cancel: threading.Event) -> None:
+    if cancel.is_set():
+        raise RuntimeError("injection scoring abandoned")
 
 
 class InjectionStage:
@@ -250,13 +255,14 @@ class InjectionStage:
         pack.spans.append((leaf, Window(0, len(text))))
         return True
 
-    def _units(self, value: Any, limit: int) -> tuple[list[_Unit], int]:
+    def _units(self, value: Any, limit: int, cancel: threading.Event) -> tuple[list[_Unit], int]:
         units: list[_Unit] = []
         pack: _Unit | None = None
         remaining = self._max_chars
         skipped = 0
         clipped = False
         for leaf in text_leaves(value):
+            _check_cancel(cancel)
             if not leaf.text:
                 continue
             if not remaining:
@@ -276,6 +282,7 @@ class InjectionStage:
             pack = None
             covered = 0
             for window in self._windows(text):
+                _check_cancel(cancel)
                 if not 0 <= window.start <= covered or not covered < window.end <= len(text):
                     raise ValueError("invalid injection window")
                 covered = window.end
@@ -299,15 +306,15 @@ class InjectionStage:
 
     def _score(self, value: Any, budget: _Budget, cancel: threading.Event) -> _Entry:
         start = perf_counter()
-        units, skipped = self._units(value, min(self._max_windows, budget.remaining))
+        units, skipped = self._units(value, min(self._max_windows, budget.remaining), cancel)
         texts = [unit.text for unit in units]
         # Failed score calls also consume their allocation.
         budget.remaining -= len(texts)
         scores: list[float] = []
-        for i in range(0, len(texts), _SCORE_CHUNK):
-            if cancel.is_set():
-                raise RuntimeError("injection scoring abandoned")
-            scores += self._scorer.score(texts[i : i + _SCORE_CHUNK])
+        batch_size = getattr(self._scorer, "batch_size", _DEFAULT_SCORE_CHUNK)
+        for i in range(0, len(texts), batch_size):
+            _check_cancel(cancel)
+            scores += self._scorer.score(texts[i : i + batch_size])
         if len(scores) != len(texts) or not all(0 <= x <= 1 for x in scores):
             raise ValueError("invalid injection scores")
         matches = tuple(

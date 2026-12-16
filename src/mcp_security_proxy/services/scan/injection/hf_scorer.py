@@ -64,6 +64,10 @@ class HuggingFaceScorer:
             self._overlap = overlap
             self.version = f"{bundle.version}+window={bundle.max_tokens}+overlap={overlap}"
 
+    @property
+    def batch_size(self) -> int:
+        return self._batch_size
+
     def windows(self, text: str) -> list[Window]:
         return list(self.iter_windows(text))
 

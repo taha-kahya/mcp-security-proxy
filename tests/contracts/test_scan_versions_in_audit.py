@@ -6,7 +6,7 @@ import pytest
 
 from mcp_security_proxy.core.proxy import audit
 from mcp_security_proxy.sdk import Capability, Context, Event, InspectionStatus, Result, Stage
-from mcp_security_proxy.services.log import DeliveryRecord
+from mcp_security_proxy.services.log import DeliveryRecord, InspectionSummary
 from mcp_security_proxy.services.scan import RuleScanner, Scan
 from tests.contracts.test_result_classifier_proxy import ALICE, POLICY, ScriptedClassifier
 from tests.harness.control import build_proxy, routing_for
@@ -53,3 +53,11 @@ async def test_delivery_records_versions_returned_before_evaluation_ends(fail: b
     assert summary.status == report.status
     assert report.scan_versions == summary.scan_versions == expected
     assert delivery.model_dump(mode="json")["inspections"][0]["scan_versions"] == list(expected)
+
+
+def test_legacy_inspection_summary_defaults_to_an_empty_scan_versions_array() -> None:
+    summary = InspectionSummary.model_validate_json(
+        '{"defense_id":"legacy","defense_version":"1.0","status":"completed"}'
+    )
+    assert summary.scan_versions == ()
+    assert summary.model_dump(mode="json")["scan_versions"] == []

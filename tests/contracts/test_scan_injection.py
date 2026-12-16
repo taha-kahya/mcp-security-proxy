@@ -4,6 +4,7 @@ import logging
 import threading
 from collections.abc import Sequence
 from types import MappingProxyType
+from unittest.mock import patch
 
 import anyio
 import pytest
@@ -14,7 +15,9 @@ from mcp_security_proxy.services.scan.injection import (
     OperatingPoint,
     ThresholdStatus,
     Window,
+    bundles,
 )
+from mcp_security_proxy.services.scan.injection.stage import _Budget
 
 
 class FakeScorer:
@@ -64,6 +67,56 @@ async def test_windows_pointers_and_inclusive_threshold(caplog):
     ]
     assert "values=2 windows=8 max_score=0.5 ms=" in caplog.text
     assert "flag" not in caplog.text
+
+
+async def test_scoring_uses_the_declared_batch_size():
+    class BatchedScorer(FakeScorer):
+        batch_size = 8
+
+    scorer = BatchedScorer()
+    stage = InjectionStage(scorer, POINT)
+    value = "safe" * 8 + "flag"
+    async with stage.prepared([value]):
+        assert stage.result(value).complete
+    assert scorer.calls == [["safe"] * 8, ["flag"]]
+
+
+def test_pre_cancelled_worker_skips_tokenization():
+    cancel = threading.Event()
+    cancel.set()
+    scorer = FakeScorer()
+    stage = InjectionStage(scorer, POINT)
+    with patch.object(scorer, "windows") as windows:
+        with pytest.raises(RuntimeError, match="injection scoring abandoned"):
+            stage._score("flag", _Budget(8), cancel)
+        windows.assert_not_called()
+    assert scorer.calls == []
+
+
+def test_cancellation_during_windowing_stops_before_the_next_window():
+    cancel = threading.Event()
+
+    class CancellingScorer(FakeScorer):
+        def iter_windows(self, text):
+            cancel.set()
+            yield Window(0, 4)
+            pytest.fail("requested another window after cancellation")
+
+    scorer = CancellingScorer()
+    stage = InjectionStage(scorer, POINT)
+    with pytest.raises(RuntimeError, match="injection scoring abandoned"):
+        stage._score("safeflag", _Budget(8), cancel)
+    assert scorer.calls == []
+
+
+def test_insufficient_temp_space_rejects_bundle(tmp_path):
+    bundle = bundles.BUNDLES["wolf-defender-v2.2"]
+    for name in bundle.files:
+        (tmp_path / name).write_bytes(b"x")
+    with patch.object(bundles.shutil, "disk_usage") as usage:
+        usage.return_value.free = len(bundle.files) - 1
+        with pytest.raises(bundles.InjectionLoadError, match="TMPDIR"):
+            bundles._check_temp_space(tmp_path, bundle)
 
 
 async def test_limit_is_per_value_and_keeps_partial_evidence():
