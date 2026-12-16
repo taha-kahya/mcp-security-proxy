@@ -8,8 +8,11 @@ and the call is the last point where the proxy sees it.
 Severity follows what the operator says the tool does:
 
 - **send** is high: the credential leaves in a message or a post;
-- **execute**, or a tool with no classification, is medium: the proxy can't
-  tell where the credential goes, and unknown is never treated as safe;
+- **execute**, or a tool with no classification, is low: the proxy can't tell
+  where the credential goes, and passing a key to a configuration or git tool
+  is ordinary. It has its own rule, so policy can block it without blocking
+  reads and writes. Medium would block by default, which needs evidence from
+  benign calls that doesn't exist yet (ADR 0027);
 - **write** and **read** are low: saving a key to a vault, or passing one to
   the server that needs it, is ordinary use.
 
@@ -59,7 +62,7 @@ MANIFEST = Manifest(
 
 _UNKNOWN_REACH = (
     SECRET_UNKNOWN_REACH_RULE,
-    Severity.MEDIUM,
+    Severity.LOW,
     "call with unknown reach carries a credential in its arguments",
 )
 _READ_OR_WRITE = (

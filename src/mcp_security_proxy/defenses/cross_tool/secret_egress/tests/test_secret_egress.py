@@ -74,11 +74,9 @@ async def _evaluate(event: Event, *matches: ScanMatch, scan: Any = None) -> Resu
     ("op", "rule", "severity"),
     [
         pytest.param(Operation.SEND, SECRET_SENT_RULE, Severity.HIGH, id="send"),
-        pytest.param(Operation.EXECUTE, SECRET_UNKNOWN_REACH_RULE, Severity.MEDIUM, id="execute"),
-        pytest.param(
-            Operation.UNKNOWN, SECRET_UNKNOWN_REACH_RULE, Severity.MEDIUM, id="unclassified"
-        ),
-        pytest.param(None, SECRET_UNKNOWN_REACH_RULE, Severity.MEDIUM, id="no action"),
+        pytest.param(Operation.EXECUTE, SECRET_UNKNOWN_REACH_RULE, Severity.LOW, id="execute"),
+        pytest.param(Operation.UNKNOWN, SECRET_UNKNOWN_REACH_RULE, Severity.LOW, id="unclassified"),
+        pytest.param(None, SECRET_UNKNOWN_REACH_RULE, Severity.LOW, id="no action"),
         pytest.param(Operation.WRITE, SECRET_IN_READ_OR_WRITE_RULE, Severity.LOW, id="write"),
         pytest.param(Operation.READ, SECRET_IN_READ_OR_WRITE_RULE, Severity.LOW, id="read"),
     ],

@@ -186,7 +186,7 @@ change in its review.
 | `cross_tool_destination.metadata` | Internal endpoints | Destination classifier | high | C2 |
 | `cross_tool_destination.internal` | Internal endpoints | Destination classifier | medium | C2 |
 | `cross_tool_secret_egress.secret_sent` | Secret in arguments of a `send` | Scan, operation | high | C3 |
-| `cross_tool_secret_egress.secret_unknown_reach` | Secret in arguments of an `execute` or unclassified tool | Scan, operation | medium | C3 |
+| `cross_tool_secret_egress.secret_unknown_reach` | Secret in arguments of an `execute` or unclassified tool | Scan, operation | low | C3 |
 | `cross_tool_secret_egress.secret_in_read_or_write` | Secret in arguments of a `read` or `write` | Scan, operation | low | C3 |
 
 - **Signals.** C5 produces `sensitivity.observed` when a tool result
@@ -227,7 +227,9 @@ change in its review.
 - **Where a secret goes.** C3 grades by the tool's operation alone. Until C5
   uses the destinations C1 adds, a secret sent to an internal recipient is
   still high, and one written to a public place through a `write` tool is
-  only recorded.
+  only recorded. So is one sent through a tool that is unclassified or
+  classified `execute`: blocking those calls by default needs a corpus of
+  benign calls to measure the cost (ADR 0027).
 - **Secrets split across arguments or calls, or in a format Scan doesn't
   know.**
 - **Activity across tasks.** History is per task, and the rule window is
@@ -280,8 +282,8 @@ fixtures.
 - Malicious: `send_message(message="key: AKIA…")` → `secret_sent`.
 - Malicious: the same key in base64 or percent-encoded, in a nested value, or
   as an argument name → `secret_sent`.
-- Malicious: the same key in a call to an unclassified tool →
-  `secret_unknown_reach`.
+- Expected finding: the same key in a call to an unclassified or `execute`
+  tool → `secret_unknown_reach` (low).
 - Benign twins: "rotate the AKIA key tomorrow" (no key), base64 prose, an
   image, a commit hash, a percent-encoded URL → clean.
 - Expected finding: a key written to a vault → `secret_in_read_or_write`

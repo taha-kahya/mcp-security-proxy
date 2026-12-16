@@ -376,7 +376,7 @@ C3_MALICIOUS = [
     ),
     pytest.param(
         _call(Operation.UNKNOWN, text=f"key: {_AWS_KEY}"),
-        {"cross_tool_secret_egress.secret_unknown_reach": Severity.MEDIUM},
+        {"cross_tool_secret_egress.secret_unknown_reach": Severity.LOW},
         id="unclassified-tool",
     ),
     pytest.param(
