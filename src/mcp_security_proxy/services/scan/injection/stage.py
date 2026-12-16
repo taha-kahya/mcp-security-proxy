@@ -205,9 +205,10 @@ class InjectionStage:
                         )
                         continue
                     call_limited = budget.remaining < self._max_windows
-                    if self._busy.locked():
-                        logger.error("injection busy values=%d", len(listing) - len(entries))
-                        return
+                    # A cancelled progress review can leave one batch running.
+                    # Wait within prepared's deadline without tying up a thread.
+                    while self._busy.locked():
+                        await anyio.sleep(0.01)
                     cancel = threading.Event()
                     try:
                         entry = await anyio.to_thread.run_sync(

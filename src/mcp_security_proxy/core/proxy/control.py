@@ -5,9 +5,9 @@ History), runs the Runner, commits the signals and private-state changes
 the defenses proposed, and asks Guard for a decision. It never dispatches
 anything; the orchestrator does that with what this returns.
 
-Every method except `serialized` must be called while holding
-`serialized(principal)`, so that deciding a call and reserving it in
-History happen against the same history, even under concurrent calls.
+Callers serialize discovery and hold `serialized(principal)` across
+authorization and reservation so both see the same history. Delivery
+reviews acquire the lock themselves after preparing the message text.
 
 Before definitions are inspected, `prescan` (Scan's classifier stage, ADR
 0026) scores them outside the defense deadline, so a defense only reads the
@@ -312,11 +312,13 @@ class ProxyControl:
         if definition is None:
             raise RuntimeError(f"no definition for {routed.tool_id} to review its result against")
         event = build(routed, action)
-        async with self._prepared_content(event):
+        # Only scoring is independent of task state. Pin its evidence while
+        # waiting for the lock and through the snapshot, inspection and commit.
+        async with self._prepared_content(event), self.serialized(authorization.principal):
             reports = await self._inspect(
                 event, authorization.principal, authorization.task, policy, definition
             )
-        return DeliveryReview(self._guard.review(policy, reports), reports, inspected=True)
+            return DeliveryReview(self._guard.review(policy, reports), reports, inspected=True)
 
     async def inspect_instructions(self, server_id: str, text: str) -> tuple[InspectionReport, ...]:
         """A server's `initialize` instructions, inspected once at startup (I4).
@@ -328,18 +330,18 @@ class ProxyControl:
             return ()
         principal = STARTUP_PRINCIPAL
         policy, task = self._policy.for_principal(principal), self._tasks.task_for(principal)
-        scope = InspectionScope(
-            principal=principal,
-            task=task,
-            policy=policy,
-            registry=self._registry,
-            history=await self._history.snapshot(task),
-        )
         event = instructions_event(server_id, text)
-        async with self._prepared_content(event):
+        async with self._prepared_content(event), self.serialized(principal):
+            scope = InspectionScope(
+                principal=principal,
+                task=task,
+                policy=policy,
+                registry=self._registry,
+                history=await self._history.snapshot(task),
+            )
             reports = await self._runner.inspect(event, scope)
-        await self._commit(task, reports)
-        return reports
+            await self._commit(task, reports)
+            return reports
 
     async def _inspect_definition(
         self,
