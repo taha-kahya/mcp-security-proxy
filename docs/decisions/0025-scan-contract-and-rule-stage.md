@@ -46,6 +46,13 @@ and returns a `ScanResult` of `ScanMatch`es. SDK version 1.0.0 → 1.1.0.
   invisible characters removed, lookalike letters folded to ASCII, and
   decoded Unicode tags, base64 and percent-encoding, recursively. Each
   match records which decodings revealed it.
+- **Invisible characters are read two ways** (added after acceptance): as
+  nothing, for `ig<ZWSP>nore`, and as a space, for `ignore<ZWSP>all`. Text
+  that uses them both ways in one phrase matches neither reading, and stays
+  undetected unless the caller also checks `hidden`.
+- **Base64 is decoded after `=` too** (added after acceptance), as in
+  `token=<base64>`. Base64 joined to a word by `-`, `_` or `/` is still missed,
+  because those are base64 characters themselves.
 - **Concealment** is decided once, in Scan: a match is `concealed` when
   base64, tags, lookalike folding, double percent-encoding or obfuscating
   normalization revealed it, or when it lies inside hidden content
