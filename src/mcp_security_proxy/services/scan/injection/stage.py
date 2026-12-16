@@ -6,7 +6,7 @@ import logging
 import math
 import threading
 from collections.abc import AsyncIterator, Iterable, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from itertools import islice
@@ -278,7 +278,9 @@ class InjectionStage:
                 self._busy = None
             # Only an abandoned worker can have a waiter.
             if cancel.is_set():
-                anyio.from_thread.run_sync(done.set)
+                # The loop may already be gone at shutdown; nobody waits then.
+                with suppress(RuntimeError):
+                    anyio.from_thread.run_sync(done.set)
 
     def _append(self, pack: _Unit, leaf: TextLeaf, text: str) -> bool:
         if len(pack.text) + 1 + len(text) > self._pack_chars:
