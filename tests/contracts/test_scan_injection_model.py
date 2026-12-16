@@ -72,3 +72,8 @@ def test_tampered_file_is_rejected(name, bundle_dir, tmp_path):
         handle.write(bytes([first[0] ^ 1]))
     with pytest.raises(InjectionLoadError, match="tokenizer.json does not match"):
         HuggingFaceScorer(tmp_path, name)
+
+
+def test_overlap_is_at_most_half_a_window(name, bundle_dir):
+    with pytest.raises(ValueError, match="half"):
+        HuggingFaceScorer(bundle_dir, name, overlap=1_100)

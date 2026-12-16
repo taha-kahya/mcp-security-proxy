@@ -37,6 +37,7 @@ class HuggingFaceScorer:
             except ImportError as exc:
                 raise InjectionLoadError("injection scoring requires the classifier extra") from exc
 
+            # Process-wide: also applies to the definition classifier.
             torch.set_num_threads(threads)
             config = AutoConfig.from_pretrained(
                 path, local_files_only=True, trust_remote_code=False
@@ -53,8 +54,9 @@ class HuggingFaceScorer:
             tokenizer.pad_token = tokenizer.convert_ids_to_tokens(config.pad_token_id)
             self._tokenizer: Any = tokenizer
             self._capacity = bundle.max_tokens - tokenizer.num_special_tokens_to_add(pair=False)
-            if not 0 <= overlap < self._capacity:
-                raise ValueError("overlap must be smaller than the token window")
+            # At most half a window, so each window moves the start forward.
+            if not 0 <= overlap <= self._capacity // 2:
+                raise ValueError("overlap must be at most half the token window")
             self._torch: Any = torch
             self._device = device
             self._batch_size = batch_size

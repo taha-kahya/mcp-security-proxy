@@ -5,6 +5,7 @@ import threading
 from collections.abc import Sequence
 from types import MappingProxyType
 
+import anyio
 import pytest
 
 from mcp_security_proxy.sdk import Confidence, Detector, MatchKind, ScanError, ScanStage
@@ -55,7 +56,12 @@ async def test_windows_pointers_and_inclusive_threshold(caplog):
                 "/a~0~1b/1/flag#4-8",
                 "/flag#key#0-4",
             ]
-    assert scorer.calls == [["safe", "flag"], ["a~/b", "flag", "flag", "flag", "flag", "safe"]]
+    # Each value is scored in calls of at most four windows.
+    assert scorer.calls == [
+        ["safe", "flag"],
+        ["a~/b", "flag", "flag", "flag"],
+        ["flag", "safe"],
+    ]
     assert "values=2 windows=8 max_score=0.5 ms=" in caplog.text
     assert "flag" not in caplog.text
 
@@ -231,7 +237,7 @@ async def test_model_capacity_closes_pack_and_long_leaf_stands_alone():
     async with stage.prepared([value]):
         assert stage.result(value).complete
         assert [m.span for m in stage.result(value).matches] == [(0, 4), (4, 8)]
-    assert scorer.calls == [["a\nb", "c", "flag", "flag", "x", "d\ne"]]
+    assert scorer.calls == [["a\nb", "c", "flag", "flag"], ["x", "d\ne"]]
 
 
 async def test_character_cutoff_precedes_tokenization_and_counts_keys():
@@ -300,3 +306,42 @@ async def test_pack_counts_separators_and_allows_larger_single_window():
     async with stage.prepared([value]):
         assert stage.result(value).complete
     assert scorer.calls == [["a\nb", "c", "longer", "d"]]
+
+
+async def test_an_abandoned_worker_stops_at_its_next_batch_and_frees_the_scorer():
+    first_batch = threading.Event()
+    release = threading.Event()
+
+    class Slow(FakeScorer):
+        def score(self, texts):
+            first_batch.set()
+            release.wait(5)
+            return super().score(texts)  # records the call
+
+    scorer = Slow()
+    stage = InjectionStage(scorer, POINT, timeout=0.1)
+    long_text = "safe" * 40  # 40 windows: ten scorer calls of four
+    async with stage.prepared([long_text]):
+        with pytest.raises(ScanError):
+            stage.result(long_text)
+    assert first_batch.is_set()
+    release.set()
+    for _ in range(200):  # until the worker returns
+        if not stage._busy.locked():
+            break
+        await anyio.sleep(0.01)
+    assert len(scorer.calls) == 1, "the abandoned worker kept scoring"
+    scorer.calls.clear()
+    async with stage.prepared(["flag"]):
+        assert stage.result("flag").matches
+
+
+async def test_a_value_that_is_not_json_leaves_only_itself_unscored():
+    scorer = FakeScorer()
+    stage = InjectionStage(scorer, POINT)
+    bad = object()
+    async with stage.prepared(["safe", bad, "flag"]):
+        assert stage.result("safe").matches == ()
+        assert stage.result("flag").matches
+        with pytest.raises(ScanError):
+            stage.result(bad)

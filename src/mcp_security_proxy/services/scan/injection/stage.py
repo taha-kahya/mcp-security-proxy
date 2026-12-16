@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -33,6 +34,8 @@ from .hf_scorer import HuggingFaceScorer
 from .interfaces import InjectionScorer, OperatingPoint, Window
 
 logger = logging.getLogger(__name__)
+# Windows per scorer call; a cancelled worker stops between calls.
+_SCORE_CHUNK = 4
 _Key = tuple[str, str, OperatingPoint]
 
 
@@ -137,7 +140,13 @@ class InjectionStage:
             with anyio.fail_after(self._timeout):
                 for value in values:
                     count += 1
-                    listing.setdefault(self._key(value), value)
+                    try:
+                        key = self._key(value)
+                    except Exception as exc:
+                        # Left unscored: `result` raises ScanError for it.
+                        logger.error("injection failed values=1 error=%s", type(exc).__name__)
+                        continue
+                    listing.setdefault(key, value)
                 await self._prepare(listing, entries)
         except Exception as exc:
             logger.error(
@@ -199,25 +208,31 @@ class InjectionStage:
                     if self._busy.locked():
                         logger.error("injection busy values=%d", len(listing) - len(entries))
                         return
+                    cancel = threading.Event()
                     try:
                         entry = await anyio.to_thread.run_sync(
-                            self._run, value, budget, abandon_on_cancel=True
+                            self._run, value, budget, cancel, abandon_on_cancel=True
                         )
                     except Exception as exc:
                         logger.error("injection failed values=1 error=%s", type(exc).__name__)
                         continue
+                    except BaseException:
+                        # Timed out or cancelled: the abandoned worker stops at
+                        # its next batch instead of holding the scorer.
+                        cancel.set()
+                        raise
                     if call_limited and not entry.result.complete:
                         entry.call_only = True
                     else:
                         self._cache.put(key, entry)
                 entries[key] = entry
 
-    def _run(self, value: Any, budget: _Budget) -> _Entry:
+    def _run(self, value: Any, budget: _Budget, cancel: threading.Event) -> _Entry:
         # A cancelled worker may start late or outlive the async lock.
         if not self._busy.acquire(blocking=False):
             raise RuntimeError("scorer still busy")
         try:
-            return self._score(value, budget)
+            return self._score(value, budget, cancel)
         finally:
             self._busy.release()
 
@@ -225,7 +240,7 @@ class InjectionStage:
         if len(pack.text) + 1 + len(text) > self._pack_chars:
             return False
         candidate = pack.text + "\n" + text
-        windows = self._scorer.windows(candidate)
+        windows = list(islice(self._windows(candidate), 2))
         if len(windows) != 1:
             return False
         if windows[0] != Window(0, len(candidate)):
@@ -281,13 +296,17 @@ class InjectionStage:
         stream = getattr(self._scorer, "iter_windows", self._scorer.windows)
         return iter(stream(text))
 
-    def _score(self, value: Any, budget: _Budget) -> _Entry:
+    def _score(self, value: Any, budget: _Budget, cancel: threading.Event) -> _Entry:
         start = perf_counter()
         units, skipped = self._units(value, min(self._max_windows, budget.remaining))
         texts = [unit.text for unit in units]
         # Failed score calls also consume their allocation.
         budget.remaining -= len(texts)
-        scores = self._scorer.score(texts) if texts else []
+        scores: list[float] = []
+        for i in range(0, len(texts), _SCORE_CHUNK):
+            if cancel.is_set():
+                raise RuntimeError("injection scoring abandoned")
+            scores += self._scorer.score(texts[i : i + _SCORE_CHUNK])
         if len(scores) != len(texts) or not all(0 <= x <= 1 for x in scores):
             raise ValueError("invalid injection scores")
         matches = tuple(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -102,10 +103,22 @@ def verify_bundle(model_dir: Path, name: str, *, copy_to: Path | None = None) ->
     return bundle
 
 
+def _check_temp_space(model_dir: Path, bundle: Bundle) -> None:
+    """The private copy needs room for every pinned file."""
+    needed = sum((model_dir / name).stat().st_size for name in bundle.files)
+    free = shutil.disk_usage(tempfile.gettempdir()).free
+    if free < needed:
+        raise InjectionLoadError(
+            f"the injection bundle needs {needed >> 20} MB in {tempfile.gettempdir()}, "
+            f"which has {free >> 20} MB free; set TMPDIR to a disk-backed directory with space"
+        )
+
+
 @contextmanager
 def private_bundle(model_dir: Path, name: str) -> Iterator[tuple[Path, Bundle]]:
     try:
-        verify_bundle(model_dir, name)
+        bundle = verify_bundle(model_dir, name)
+        _check_temp_space(model_dir, bundle)
         with tempfile.TemporaryDirectory(prefix="mcp-injection-") as directory:
             private = Path(directory)
             bundle = verify_bundle(model_dir, name, copy_to=private)
