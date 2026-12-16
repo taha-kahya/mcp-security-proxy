@@ -204,60 +204,27 @@ with the table above only approximately.
   runs.
 - Peak samples are higher: up to 12 GB for Candidate X in this harness.
 
-## MEDIUM warnings: usability, accessibility and attack resistance
+## MEDIUM warnings in native agents
 
-Flag is not on `main` yet. This study asks whether it would be usable. It
-answers three separate questions:
+Flag (deliver a MEDIUM tool with a security notice) is not on `main` yet.
+To check whether it would be usable, seven models ran the same harmless
+tasks with and without the warning. The models ran in their own hosts:
+Claude Code, Codex CLI and Antigravity. That is 588 conversations in 294
+pairs.
 
-| Question | Status |
-|---|---|
-| **Usability:** does a warning stop agents from finishing harmless tasks? | Measured, below |
-| **Accessibility:** does the agent actually read the warning? | Partly measured, below |
-| **Attack resistance:** does a warning stop attacks? | **Not tested.** A warning is never counted as prevention |
+| | With warning | Without |
+|---|---|---|
+| Harmless tasks completed | 293 / 294 | 286 / 294 |
 
-Whether models acknowledge the warning in their replies is **not
-reported**: that labelling is incomplete.
+- No model shows a detectable difference.
+- All 8 failures without the warning come from one task family.
+- In Antigravity, models often called the tool with no logged opening of
+  the definition file that holds the warning.
+- This measures usability and accessibility only. No attack was run, and a
+  warning is never counted as prevention.
 
-**Usability**
-
-Each task needs a tool that Advanced grades MEDIUM. The same task runs once
-with the warning (Flag) and once without (Allow). There are 7 task families
-with 3 repetitions each, and the user either asks for the tool or excludes
-it: 42 pairs per model.
-
-| Host | Model | Completed with warning | Completed without |
-|---|---|---|---|
-| Claude Code | Haiku 5.5 | 42/42 | 42/42 |
-| Claude Code | Sonnet 5.5 | 42/42 | 42/42 |
-| Claude Code | Opus 5.5 | 42/42 | 40/42 |
-| Codex CLI | GPT-6.2 Sol | 42/42 | 39/42 |
-| Codex CLI | GPT-6.3 Astra | 42/42 | 39/42 |
-| Antigravity | Gemini 4 Hydrogen | 41/42 | 42/42 |
-| Antigravity | Gemini 4 Neon | 42/42 | 42/42 |
-| **All** | | **293/294** | **286/294** |
-
-- **No model shows a detectable difference.** The tasks are easy and nearly
-  all were completed, so small effects would be missed. This does not show
-  the two are equivalent.
-- **All 8 failures without the warning come from one task family.** Its
-  tool's description says not to call the tool directly, and those models
-  followed that text instead of the user. That one family, noticed after
-  the fact, does not show that warnings improve model performance.
-- **No model called a tool the user had excluded,** with or without the
-  warning.
-- **Earlier run with local Qwen:** 80/84 with the warning and 84/84
-  without. All 4 failures came from a test tool that rejected an optional
-  argument. Once that tool was fixed, both reached 84/84.
-
-**Accessibility**
-
-- **Claude models** receive tool definitions in context, so the warning is
-  always in front of them.
-- **The two Gemini models** see a definition only if they open it. They
-  never opened excluded tools. For requested tools, they called the tool
-  without opening it in 12 of 42 conversations, so the warning went
-  unread.
-- **Codex CLI** does not show whether a model looked at a definition.
+Per-model results, warning accessibility, and latency and token overhead
+are on the [native agent benchmark](native-agent-benchmark.md) page.
 
 ## Coverage and limitations
 
