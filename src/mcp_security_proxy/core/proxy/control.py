@@ -5,13 +5,14 @@ History), runs the Runner, commits the signals and private-state changes
 the defenses proposed, and asks Guard for a decision. It never dispatches
 anything; the orchestrator does that with what this returns.
 
-Every method except `serialized` must be called while holding
+Every method except `serialized` and `prepare_result` must be called while holding
 `serialized(principal)`, so that deciding a call and reserving it in
 History happen against the same history, even under concurrent calls.
 
 Before definitions are inspected, `prescan` (Scan's classifier stage, ADR
 0026) scores them outside the defense deadline, so a defense only reads the
-cached result.
+cached result. `prepare_result` does the same for a tool result (ADR 0031),
+before the task lock is taken, so a slow model never holds up the task.
 """
 
 from __future__ import annotations
@@ -65,6 +66,13 @@ class DefinitionPrescan(Protocol):
     def prepared(
         self, definitions: Iterable[Mapping[str, Any]]
     ) -> AbstractAsyncContextManager[None]: ...
+
+
+class ResultPrescan(Protocol):
+    """Work done on a tool result's texts before it is inspected. Must not
+    raise for a failed scan, like `DefinitionPrescan`."""
+
+    async def prepare_results(self, values: Iterable[Any]) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -124,6 +132,7 @@ class ProxyControl:
         guard: Guard,
         locks: TaskLocks | None = None,
         prescan: DefinitionPrescan | None = None,
+        result_prescan: ResultPrescan | None = None,
     ) -> None:
         self._policy = policy
         self._tasks = tasks
@@ -134,6 +143,7 @@ class ProxyControl:
         self._guard = guard
         self._locks = locks or TaskLocks()
         self._prescan = prescan
+        self._result_prescan = result_prescan
         # Keyed by (task, tool, tool definition version, policy version). A
         # repeat `discover`/`authorize_call` for the same combination (one
         # `tools/list` inspects every visible tool; a call re-checks its
@@ -251,6 +261,16 @@ class ProxyControl:
         self, authorization: CallAuthorization, operation: OperationRecord, status: OperationStatus
     ) -> None:
         await self._history.finish(authorization.task, operation.operation_id, status)
+
+    async def prepare_result(self, result: types.CallToolResult) -> None:
+        """Call before `serialized`, then `review_result` under it."""
+        if self._result_prescan is None or not self._runner.applies_to(Stage.BEFORE_DELIVERY):
+            return
+        texts = [block.text for block in result.content if isinstance(block, types.TextContent)]
+        structured = result.structured_content
+        await self._result_prescan.prepare_results(
+            texts if structured is None else [*texts, structured]
+        )
 
     async def review_result(
         self, authorization: CallAuthorization, result: types.CallToolResult

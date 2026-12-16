@@ -110,10 +110,12 @@ nav:
       - decisions/0027-layered-defenses-and-measured-value.md
       - decisions/0028-comparative-gateway-benchmark.md
       - decisions/0029-append-only-history-log.md
+      - decisions/0031-scan-result-stage.md
   - Runbooks:
       - runbooks/codex-qwen-smoke-test.md
       - runbooks/server-admission.md
       - runbooks/scan-classifier.md
+      - runbooks/scan-result-classifier.md
       - runbooks/gateway-benchmark.md
 
 extra_css:

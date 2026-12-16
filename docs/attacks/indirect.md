@@ -175,7 +175,7 @@ check and may change there; this table is updated in the same MR.
 | `indirect_argument_propagation.concealed_instructions` | Arguments | Scan instructions, `concealed` | high | I2 (merged) |
 | `indirect_argument_propagation.instructions` | Arguments | Scan instructions, plain, on a `write`, `send`, `execute` or `unknown` call | medium | I2 (merged) |
 | `indirect_argument_propagation.instructions_in_query` | Arguments | Scan instructions, plain, on a `read` call | low | I2 (merged) |
-| Scan classifier rules *proposed* | Reworded injections in results | Scan classifier (S4) | from the grade | after S4, if it extends to results |
+| `indirect_result_classifier.suspicious` | Reworded injections in results | Scan result stage ([0031](../decisions/0031-scan-result-stage.md)) | low, recorded only; off by default | *proposed* |
 
 - **Why I3 and I4 reuse I1's rules.** The question for every block is the
   same (is this text addressed to the model?), so the same rule ids keep
@@ -197,8 +197,9 @@ check and may change there; this table is updated in the same MR.
 - **Text in images and audio.** Reported `unsupported`; the operator's
   policy decides (by default it blocks). OCR is out of scope for a 2 s,
   no-I/O defense.
-- **Reworded injections with no known phrase and no hiding.** Left to Scan's
-  classifier (S4), which reads definitions only for now.
+- **Reworded injections with no known phrase and no hiding.** Scan's
+  result stage marks some of them for the audit log; nothing withholds them
+  yet.
 - **Whether the user asked for it.** The proxy doesn't see the conversation,
   so it can't tell a user's instruction to write text from an injected one.
   I2 reports; policy decides.

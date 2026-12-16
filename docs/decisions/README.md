@@ -39,3 +39,4 @@ Use `0000-template.md` as the starting point for a new record. Number sequential
 | [0027](0027-layered-defenses-and-measured-value.md) | Four defense layers, and a measured value for every defense | Accepted |
 | [0028](0028-comparative-gateway-benchmark.md) | A comparative benchmark against Arbitus and SkillSpector | Proposed |
 | [0029](0029-append-only-history-log.md) | History as an append-only log, with a decoded copy in memory | Proposed |
+| [0031](0031-scan-result-stage.md) | Scan's result stage: a local model that marks suspicious tool results | Proposed |

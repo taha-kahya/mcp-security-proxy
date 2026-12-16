@@ -11,7 +11,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from mcp_security_proxy.app.config import ClassifierConfig, ProxyConfig, StateConfig
+from mcp_security_proxy.app.config import (
+    ClassifierConfig,
+    ProxyConfig,
+    ResultClassifierConfig,
+    StateConfig,
+)
 from mcp_security_proxy.app.defenses import load_defense_configs
 from mcp_security_proxy.core.guard import Guard
 from mcp_security_proxy.core.identity import PrincipalTaskResolver
@@ -40,6 +45,7 @@ from mcp_security_proxy.services.scan.classifier import (
     OperatingPoint,
     load_classifier,
 )
+from mcp_security_proxy.services.scan.results import ResultClassifier, load_result_classifier
 from mcp_security_proxy.services.state import (
     DefenseStateStore,
     InMemoryStateStore,
@@ -49,10 +55,10 @@ from mcp_security_proxy.services.state import (
 
 logger = logging.getLogger(__name__)
 
-# Every capability the SDK defines is provided by the core; the classifier
-# stage only when `scan.classifier` is configured. A defense that needs it
+# Every capability the SDK defines is provided by the core; the two model
+# stages only when `scan` configures them. A defense that needs it
 # would otherwise hide every tool, which an evaluation could misread as
-# blocking, so the plan refuses it at startup (ADR 0026).
+# blocking, so the plan refuses it at startup (ADR 0026, 0031).
 AVAILABLE_CAPABILITIES = frozenset(Capability)
 
 
@@ -81,6 +87,8 @@ def load_security(config: ProxyConfig, catalog: DefenseCatalog) -> SecuritySetup
     available = AVAILABLE_CAPABILITIES
     if config.scan.classifier is None:
         available -= {Capability.SCAN_CLASSIFIER}
+    if config.scan.result_classifier is None:
+        available -= {Capability.SCAN_RESULT_CLASSIFIER}
     plan = build_plan([DefenseSpec(c.id, c.settings) for c in enabled], catalog, available)
     logger.info("enabled defenses: %s", ", ".join(plan.defense_ids()) or "none")
     semantics = (
@@ -88,23 +96,20 @@ def load_security(config: ProxyConfig, catalog: DefenseCatalog) -> SecuritySetup
         if config.tools_path is not None
         else ConfiguredToolAdapter.empty()
     )
-    # Built here so its Unicode data, and the model if a defense needs it,
+    # Built here so its Unicode data, and the models if a defense needs them,
     # load before any upstream server starts.
-    scan = Scan(RuleScanner(), _load_classifier(config.scan.classifier, plan))
+    scan = Scan(
+        RuleScanner(),
+        _load_classifier(config.scan.classifier, plan),
+        _load_result_classifier(config.scan.result_classifier, plan),
+    )
     return SecuritySetup(policy, plan, semantics, config.defense_deadline_seconds, scan)
 
 
 def _load_classifier(
     config: ClassifierConfig | None, plan: ExecutionPlan
 ) -> DefinitionClassifier | None:
-    if config is None:
-        return None
-    if not plan.requires(Capability.SCAN_CLASSIFIER):
-        logger.warning(
-            "scan.classifier is configured but no enabled defense requires %s; "
-            "the model is not loaded",
-            Capability.SCAN_CLASSIFIER,
-        )
+    if config is None or not _needed(plan, Capability.SCAN_CLASSIFIER, "scan.classifier"):
         return None
     classifier = load_classifier(
         config.model_dir,
@@ -116,6 +121,34 @@ def _load_classifier(
     )
     logger.info("scan classifier stage: %s", classifier.version)
     return classifier
+
+
+def _load_result_classifier(
+    config: ResultClassifierConfig | None, plan: ExecutionPlan
+) -> ResultClassifier | None:
+    if config is None or not _needed(
+        plan, Capability.SCAN_RESULT_CLASSIFIER, "scan.result_classifier"
+    ):
+        return None
+    classifier = load_result_classifier(
+        config.model_dir,
+        device=config.device,
+        cache_entries=config.cache_entries,
+        timeout=config.timeout_seconds,
+    )
+    logger.info("scan result stage: %s", classifier.version)
+    return classifier
+
+
+def _needed(plan: ExecutionPlan, capability: Capability, setting: str) -> bool:
+    if plan.requires(capability):
+        return True
+    logger.warning(
+        "%s is configured but no enabled defense requires %s; the model is not loaded",
+        setting,
+        capability,
+    )
+    return False
 
 
 def open_state(config: StateConfig) -> StateStore:
@@ -155,6 +188,7 @@ def build_control(
         runner=runner,
         guard=Guard(),
         prescan=setup.scan,
+        result_prescan=setup.scan,
     )
 
 

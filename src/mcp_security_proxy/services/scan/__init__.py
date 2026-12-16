@@ -1,7 +1,8 @@
 """Scan: shared content analysis that defenses call through `context.scan`.
 
-The rule stage is in `scanner.py`; the optional classifier stage is in
-`classifier/`, and `Scan` combines them.
+The rule stage is in `scanner.py`; the optional model stages are in
+`classifier/` (tool definitions) and `results/` (tool results), and `Scan`
+combines them.
 """
 
 from mcp_security_proxy.services.scan.scanner import (

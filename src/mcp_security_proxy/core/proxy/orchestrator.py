@@ -239,6 +239,7 @@ class ProxyOrchestrator:
     ) -> types.CallToolResult:
         """Inspect a result before it reaches the agent. Withholding it does
         not undo the call, and the response says so."""
+        await self._control.prepare_result(result)
         with _state_required():
             async with self._control.serialized(authorization.principal):
                 review = await self._control.review_result(authorization, result)

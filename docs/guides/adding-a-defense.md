@@ -94,7 +94,8 @@ def create(settings: Mapping[str, Any]) -> MyCheck:
 in `required_capabilities` (`registry`, `history`, `policy`,
 `private_state`, `scan`). Using an undeclared one fails the inspection.
 A defense that reads `scan.poisoning` also declares `scan_classifier`, so
-it fails at startup when no classifier is configured.
+it fails at startup when no classifier is configured. The same holds for
+`scan.injection` and `scan_result_classifier`.
 
 **Scan** finds evidence in text; your defense decides what it means.
 `await context.scan.instructions(value)` (also `hidden`, `lookalikes`,

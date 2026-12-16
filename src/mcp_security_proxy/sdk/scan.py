@@ -19,6 +19,10 @@ for content it did not inspect.
 tool definition. It runs once per definition version before discovery
 inspection, outside the defense deadline, so the method only reads its
 cached result; a definition it has not scored raises `ScanError`.
+
+`injection` is the result stage (ADR 0031): a model that reads a tool
+result's texts. It also runs before inspection, and a text it has not scored
+raises `ScanError`.
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ class Detector(StrEnum):
     SECRETS = "secrets"
     COMMANDS = "commands"
     POISONING = "poisoning"
+    INJECTION = "injection"
 
 
 class MatchKind(StrEnum):
@@ -74,6 +79,8 @@ class MatchKind(StrEnum):
     # poisoning: the whole tool definition; `ScanMatch.label` is the graded
     # level, `medium`, `high` or `critical`
     POISONED_DEFINITION = "poisoned_definition"
+    # injection (SDK 1.3): a whole text; `ScanMatch.label` is `suspicious`
+    INJECTED_TEXT = "injected_text"
 
 
 class Decoding(StrEnum):
@@ -183,4 +190,11 @@ class ScanView(Protocol):
         (`pointer` `""`, `span` `(0, 0)`), whose `label` is the level. Raises
         `ScanError` when no classifier is configured or the definition has not
         been scored."""
+        ...
+
+    async def injection(self, value: Any) -> ScanResult:
+        """Whether a model finds instructions to the agent in one block of a
+        tool result: its text, or its structured content (SDK 1.3). At most
+        one match, pointing at the whole value. Raises `ScanError` when no
+        result classifier is configured or the value has not been scored."""
         ...

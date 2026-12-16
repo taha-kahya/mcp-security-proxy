@@ -26,9 +26,10 @@ from __future__ import annotations
 import hashlib
 import shutil
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 from mcp_security_proxy.services.scan.classifier.checkpoints import (
     CHECKPOINTS,
@@ -40,6 +41,19 @@ from mcp_security_proxy.services.scan.classifier.checkpoints import (
 
 class ClassifierLoadError(RuntimeError):
     """The model bundle is missing, altered, or its libraries are not installed."""
+
+
+class Bundle(Protocol):
+    """A model's pinned files (name -> SHA-256)."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def files(self) -> Mapping[str, str]: ...
+
+
+_B = TypeVar("_B", bound=Bundle)
 
 
 def sha256_file(path: Path, copy_to: Path | None = None) -> str:
@@ -59,14 +73,19 @@ def sha256_file(path: Path, copy_to: Path | None = None) -> str:
 
 
 def verify_bundle(model_dir: Path, copy_to: Path | None = None) -> Checkpoint:
-    """The checkpoint this bundle is, after checking every pinned file's
-    hash. With `copy_to`, the pinned files, and nothing else, are copied
-    there as they are hashed."""
+    """The definition checkpoint this bundle is; see `verify_known`."""
+    return verify_known(model_dir, CHECKPOINTS, copy_to)
+
+
+def verify_known(model_dir: Path, known: Mapping[str, _B], copy_to: Path | None = None) -> _B:
+    """The entry of `known` (by weights hash) this bundle is, after checking
+    every pinned file's hash. With `copy_to`, the pinned files, and nothing else,
+    are copied there as they are hashed."""
     weights = model_dir / WEIGHTS_FILE
     if not weights.is_file():
         raise ClassifierLoadError(f"no {WEIGHTS_FILE} in {model_dir}")
     target = (lambda name: copy_to / name) if copy_to is not None else (lambda name: None)
-    checkpoint = CHECKPOINTS.get(sha256_file(weights, target(WEIGHTS_FILE)))
+    checkpoint = known.get(sha256_file(weights, target(WEIGHTS_FILE)))
     if checkpoint is None:
         raise ClassifierLoadError(
             f"{weights} is not a known checkpoint; thresholds exist only for known weights"
@@ -86,24 +105,31 @@ def load_scorer(
     model_dir: Path, *, device: str, token_budget: int
 ) -> tuple[Checkpoint, TorchCornScorer]:
     """Verify the bundle and load it from a private copy of its pinned files."""
+    with verified_copy(model_dir, CHECKPOINTS) as (checkpoint, private):
+        return checkpoint, TorchCornScorer(
+            private, checkpoint, device=device, token_budget=token_budget
+        )
+
+
+@contextmanager
+def verified_copy(model_dir: Path, known: Mapping[str, _B]) -> Iterator[tuple[_B, Path]]:
+    """The bundle's entry in `known` and a private copy of its pinned files,
+    removed when the block exits."""
     _require_extra()
     # In place first, so a wrong bundle is refused before anything is copied.
-    _check_temp_space(model_dir, verify_bundle(model_dir))
+    _check_temp_space(model_dir, verify_known(model_dir, known))
     with tempfile.TemporaryDirectory(prefix="mcp-proxy-classifier-") as private:
         try:
-            checkpoint = verify_bundle(model_dir, copy_to=Path(private))
+            checkpoint = verify_known(model_dir, known, copy_to=Path(private))
         except OSError as exc:
             raise ClassifierLoadError(
                 f"could not copy the classifier bundle to {tempfile.gettempdir()} "
                 f"({type(exc).__name__}); set TMPDIR to a disk-backed directory with space"
             ) from exc
-        scorer = TorchCornScorer(
-            Path(private), checkpoint, device=device, token_budget=token_budget
-        )
-    return checkpoint, scorer
+        yield checkpoint, Path(private)
 
 
-def _check_temp_space(model_dir: Path, checkpoint: Checkpoint) -> None:
+def _check_temp_space(model_dir: Path, checkpoint: Bundle) -> None:
     """The private copy needs room for every pinned file."""
     needed = sum((model_dir / name).stat().st_size for name in checkpoint.files)
     free = shutil.disk_usage(tempfile.gettempdir()).free

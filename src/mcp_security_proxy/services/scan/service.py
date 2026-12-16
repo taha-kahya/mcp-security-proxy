@@ -1,5 +1,5 @@
 """The `ScanView` defenses receive: the rule stage, plus the classifier
-stage when the operator configured one (ADR 0025, ADR 0026)."""
+and result stages when the operator configured them (ADR 0025, 0026, 0031)."""
 
 from __future__ import annotations
 
@@ -7,15 +7,22 @@ from collections.abc import Iterable, Mapping
 from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Any
 
-from mcp_security_proxy.sdk import ScanResult
+from mcp_security_proxy.sdk import ScanError, ScanResult
 from mcp_security_proxy.services.scan.classifier.stage import DefinitionClassifier
+from mcp_security_proxy.services.scan.results.stage import ResultClassifier
 from mcp_security_proxy.services.scan.scanner import RuleScanner
 
 
 class Scan:
-    def __init__(self, rules: RuleScanner, classifier: DefinitionClassifier | None = None) -> None:
+    def __init__(
+        self,
+        rules: RuleScanner,
+        classifier: DefinitionClassifier | None = None,
+        results: ResultClassifier | None = None,
+    ) -> None:
         self._rules = rules
         self._classifier = classifier
+        self._results = results
 
     async def hidden(self, value: Any) -> ScanResult:
         return await self._rules.hidden(value)
@@ -51,3 +58,13 @@ class Scan:
         if self._classifier is None:
             return nullcontext()
         return self._classifier.prepared(definitions)
+
+    async def injection(self, value: Any) -> ScanResult:
+        if self._results is None:
+            raise ScanError("no result classifier is configured")
+        return self._results.result(value)
+
+    async def prepare_results(self, values: Iterable[Any]) -> None:
+        """Run the result stage ahead of inspection; a no-op without one."""
+        if self._results is not None:
+            await self._results.prepare(values)

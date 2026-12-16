@@ -109,8 +109,8 @@ class FakeScan:
     """Returns `matches` for every value scanned, filtered by detector.
 
     `scanned` records each call as `(detector, value)`, so a test can check
-    what a defense asked Scan to look at. `unscored` makes `poisoning` raise
-    `ScanError`, as Scan does for a definition the classifier has not scored.
+    what a defense asked Scan to look at. `unscored` makes `poisoning` and
+    `injection` raise `ScanError`, as Scan does for content not scored yet.
     """
 
     matches: tuple[ScanMatch, ...] = ()
@@ -142,10 +142,16 @@ class FakeScan:
         return self._result(Detector.COMMANDS, value)
 
     async def poisoning(self, definition: Mapping[str, Any]) -> ScanResult:
+        return self._scored(Detector.POISONING, definition)
+
+    async def injection(self, value: Any) -> ScanResult:
+        return self._scored(Detector.INJECTION, value)
+
+    def _scored(self, detector: Detector, value: Any) -> ScanResult:
         if self.unscored:
-            self.scanned.append((Detector.POISONING, definition))
-            raise ScanError("definition not scored")
-        return self._result(Detector.POISONING, definition)
+            self.scanned.append((detector, value))
+            raise ScanError("content not scored")
+        return self._result(detector, value)
 
     def _result(self, detector: Detector, value: Any) -> ScanResult:
         self.scanned.append((detector, value))

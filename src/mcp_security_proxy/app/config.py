@@ -1,7 +1,7 @@
 """Proxy configuration schema and YAML loading.
 
 Relative paths (`policy_path`, `audit_log_path`, `tools_path`, `defenses_path`,
-`state.path`, `scan.classifier.model_dir`, and a server's `cwd`) resolve against
+`state.path`, the `model_dir`s under `scan`, and a server's `cwd`) resolve against
 the working directory the proxy is started from, the same as the mock servers'
 `--audit-log` arguments.
 """
@@ -103,11 +103,25 @@ class ClassifierConfig(BaseModel):
     timeout_seconds: float = Field(default=600.0, gt=0)
 
 
+class ResultClassifierConfig(BaseModel):
+    """Scan's result stage (ADR 0031), for `model_dir` see `ClassifierConfig`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_dir: Path
+    device: str = "cpu"
+    cache_entries: int = Field(default=10_000, ge=1)
+    # The longest a result waits for the model; then it is reported unscored.
+    timeout_seconds: float = Field(default=2.0, gt=0)
+
+
 class ScanConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # Unset: no classifier stage, and `context.scan.poisoning` raises.
     classifier: ClassifierConfig | None = None
+    # Unset: no result stage, and `context.scan.injection` raises.
+    result_classifier: ResultClassifierConfig | None = None
 
 
 class ProxyConfig(BaseModel):

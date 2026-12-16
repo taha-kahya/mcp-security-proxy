@@ -1,0 +1,13 @@
+# Tool results that Scan's result stage marks as suspicious (ADR 0031).
+# Record-only: a mark, an unscored text and an unread block are all logged
+# and delivered. Needs `scan.result_classifier` in the proxy config and the
+# classifier extra (`uv sync --extra classifier`).
+# See src/mcp_security_proxy/defenses/indirect/result_classifier.
+id: indirect_result_classifier
+enabled: false
+settings: {}
+enforcement:
+  findings:
+    indirect_result_classifier.suspicious: allow
+  on_failure: allow
+  on_unsupported: allow
