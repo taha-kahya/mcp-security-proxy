@@ -55,7 +55,20 @@ SDK and Runner (V3):
   parallel calls can't slip past a history rule.
 - **Sample defense:** `call_budget` caps side-effecting operations per task.
 
-There is no attack detection yet; that is V4.
+Attack detection (V4, in progress):
+
+- **Defenses** against attacks in tool definitions, call arguments, tool
+  results and changing definitions. They are enabled per file in
+  `config/defenses/`, and most are on by default.
+- **Scan:** shared pattern rules
+  ([ADR 0025](docs/decisions/0025-scan-contract-and-rule-stage.md)) and an
+  optional tool-definition classifier
+  ([ADR 0026](docs/decisions/0026-scan-classifier-stage.md)). The
+  classifier is off by default, and its model files are distributed
+  separately ([runbook](docs/runbooks/scan-classifier.md)).
+- **Results:** detection, false positives, latency and comparisons with
+  Arbitus and SkillSpector are in
+  [`docs/guide/benchmark-results.md`](docs/guide/benchmark-results.md).
 
 ## Setup
 

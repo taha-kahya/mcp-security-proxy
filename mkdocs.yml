@@ -60,6 +60,7 @@ nav:
       - How it works: guide/how-it-works.md
       - Getting started: guide/getting-started.md
       - Roadmap: guide/roadmap.md
+      - Benchmark results: guide/benchmark-results.md
       - Adding a defense: guides/adding-a-defense.md
       - Transparent mode: guides/transparent-mode.md
   - Architecture:
