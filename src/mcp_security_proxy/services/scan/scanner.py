@@ -106,6 +106,9 @@ class RuleScanner:
     async def poisoning(self, definition: Mapping[str, Any]) -> ScanResult:
         raise ScanError("no classifier stage is configured (scan.classifier, ADR 0026)")
 
+    async def injection(self, value: Any) -> ScanResult:
+        raise ScanError("no injection classifier is configured (scan.injection_classifier)")
+
     def _scan(self, detector: Detector, value: Any) -> ScanResult:
         leaves = list(text_leaves(value))
         size = sum(len(leaf.text) for leaf in leaves)

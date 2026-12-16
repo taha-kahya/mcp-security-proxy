@@ -110,7 +110,8 @@ class FakeScan:
 
     `scanned` records each call as `(detector, value)`, so a test can check
     what a defense asked Scan to look at. `unscored` makes `poisoning` raise
-    `ScanError`, as Scan does for a definition the classifier has not scored.
+    `ScanError`, as Scan does for a definition the classifier has not scored;
+it does the same for `injection`.
     """
 
     matches: tuple[ScanMatch, ...] = ()
@@ -118,6 +119,8 @@ class FakeScan:
     # text -> skeleton; text not listed is its own skeleton.
     skeleton_map: dict[str, str] = field(default_factory=dict)
     unscored: bool = False
+    # `injection` returns `complete=False` (SDK 1.3).
+    incomplete: bool = False
     scanned: list[tuple[Detector, Any]] = field(default_factory=list)
 
     async def hidden(self, value: Any) -> ScanResult:
@@ -146,6 +149,13 @@ class FakeScan:
             self.scanned.append((Detector.POISONING, definition))
             raise ScanError("definition not scored")
         return self._result(Detector.POISONING, definition)
+
+    async def injection(self, value: Any) -> ScanResult:
+        if self.unscored:
+            self.scanned.append((Detector.INJECTION, value))
+            raise ScanError("value not scored")
+        result = self._result(Detector.INJECTION, value)
+        return ScanResult(result.matches, result.version, complete=not self.incomplete)
 
     def _result(self, detector: Detector, value: Any) -> ScanResult:
         self.scanned.append((detector, value))
