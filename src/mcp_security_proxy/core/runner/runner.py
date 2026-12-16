@@ -42,6 +42,7 @@ class InspectionReport:
     defense_id: str
     defense_version: str
     result: Result
+    scan_versions: tuple[str, ...] = ()
 
     @property
     def status(self) -> InspectionStatus:
@@ -76,17 +77,22 @@ class Runner:
 
         for planned in self._plan.for_stage(event.stage):
             manifest = planned.manifest
+            scan_versions: set[str] = set()
             unmet = sorted(planned.depends_on & incomplete)
             if unmet:
                 result = Result.failed(f"required signal producers did not complete: {unmet}")
             else:
-                context = await self._contexts.build(manifest, scope, signals)
+                context = await self._contexts.build(manifest, scope, signals, scan_versions)
                 result = validated(manifest, await self._evaluate(planned, event, context))
 
             if result.status in _INCOMPLETE:
                 incomplete.add(manifest.id)
             signals.extend(result.signals)
-            reports.append(InspectionReport(manifest.id, manifest.version, result))
+            reports.append(
+                InspectionReport(
+                    manifest.id, manifest.version, result, tuple(sorted(scan_versions))
+                )
+            )
         return tuple(reports)
 
     async def _evaluate(self, planned: PlannedDefense, event: Event, context: Context) -> Result:

@@ -8,8 +8,9 @@ capabilities its manifest declares.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from mcp_security_proxy.sdk import (
     Capability,
@@ -20,6 +21,7 @@ from mcp_security_proxy.sdk import (
     PolicyView,
     Principal,
     RegistryView,
+    ScanResult,
     ScanView,
     Signal,
 )
@@ -38,13 +40,56 @@ class InspectionScope:
     tool_version: str | None = None
 
 
+class _RecordingScan:
+    """Collect only versions returned to this defense during this evaluation."""
+
+    def __init__(self, scan: ScanView, versions: set[str]) -> None:
+        self._scan = scan
+        self._versions = versions
+
+    def _record(self, result: ScanResult) -> ScanResult:
+        self._versions.add(result.version)
+        return result
+
+    async def hidden(self, value: Any) -> ScanResult:
+        return self._record(await self._scan.hidden(value))
+
+    async def instructions(self, value: Any) -> ScanResult:
+        return self._record(await self._scan.instructions(value))
+
+    async def lookalikes(self, value: Any) -> ScanResult:
+        return self._record(await self._scan.lookalikes(value))
+
+    async def secrets(self, value: Any) -> ScanResult:
+        return self._record(await self._scan.secrets(value))
+
+    async def commands(self, value: Any) -> ScanResult:
+        return self._record(await self._scan.commands(value))
+
+    async def poisoning(self, definition: Mapping[str, Any]) -> ScanResult:
+        return self._record(await self._scan.poisoning(definition))
+
+    async def injection(self, value: Any) -> ScanResult:
+        return self._record(await self._scan.injection(value))
+
+    async def skeleton(self, text: str) -> str:
+        return await self._scan.skeleton(text)
+
+    async def skeletons(self, texts: Iterable[str]) -> Mapping[str, str]:
+        return await self._scan.skeletons(texts)
+
+
 class ContextFactory:
     def __init__(self, private_state: DefenseStateStore, scan: ScanView) -> None:
         self._private_state = private_state
         self._scan = scan
 
     async def build(
-        self, manifest: Manifest, scope: InspectionScope, signals: Iterable[Signal]
+        self,
+        manifest: Manifest,
+        scope: InspectionScope,
+        signals: Iterable[Signal],
+        scan_versions: set[str],
     ) -> Context:
         granted = manifest.required_capabilities
         private_state = (
@@ -64,6 +109,8 @@ class ContextFactory:
                 history=scope.history if Capability.HISTORY in granted else None,
                 policy=scope.policy if Capability.POLICY in granted else None,
                 private_state=private_state,
-                scan=self._scan if Capability.SCAN in granted else None,
+                scan=_RecordingScan(self._scan, scan_versions)
+                if Capability.SCAN in granted
+                else None,
             ),
         )
