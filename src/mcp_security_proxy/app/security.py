@@ -153,8 +153,8 @@ def _load_injection_classifier(
     from mcp_security_proxy.services.scan.injection.stage import load_injection_classifier
 
     classifier = load_injection_classifier(
-        model=config.model,
-        model_dir=config.model_dir,
+        config.model_dir,
+        name=config.model,
         operating_point=InjectionOperatingPoint(
             config.threshold, ThresholdStatus(config.threshold_status)
         ),

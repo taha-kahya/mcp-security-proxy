@@ -122,7 +122,8 @@ class InjectionClassifierConfig(BaseModel):
     threshold: float = Field(gt=0, lt=1)
     threshold_status: Literal["provisional", "validated"] = "provisional"
     device: str = "cpu"
-    threads: int | None = Field(default=None, ge=1)
+    # Torch's intra-op threads; process-wide, shared with scan.classifier.
+    threads: int = Field(default=1, ge=1)
     # Windows beyond this many per value are not scored, and the value is
     # reported as only partly scanned.
     max_windows: int = Field(default=64, ge=1)
