@@ -108,10 +108,10 @@ class FakePolicy:
 class FakeScan:
     """Returns `matches` for every value scanned, filtered by detector.
 
-    `scanned` records each call as `(detector, value)`, so a test can check
-    what a defense asked Scan to look at. `unscored` makes `poisoning` raise
-    `ScanError`, as Scan does for a definition the classifier has not scored;
-it does the same for `injection`.
+        `scanned` records each call as `(detector, value)`, so a test can check
+        what a defense asked Scan to look at. `unscored` makes `poisoning` raise
+        `ScanError`, as Scan does for a definition the classifier has not scored;
+    it does the same for `injection`.
     """
 
     matches: tuple[ScanMatch, ...] = ()

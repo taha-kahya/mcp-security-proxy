@@ -47,6 +47,7 @@ from mcp_security_proxy.sdk import (
     Stage,
     ToolDefinition,
     ToolId,
+    delivery_texts,
 )
 from mcp_security_proxy.services.history import History
 from mcp_security_proxy.services.policy import PolicySnapshot, PrincipalPolicy
@@ -65,6 +66,15 @@ class DefinitionPrescan(Protocol):
     def prepared(
         self, definitions: Iterable[Mapping[str, Any]]
     ) -> AbstractAsyncContextManager[None]: ...
+
+
+class ContentPrescan(Protocol):
+    """Work done on a delivered message's text before it is inspected (Scan's
+    injection classifier, ADR 0030); its results stay readable until the
+    block exits. Must not raise for a failed scan: a value left unscored is
+    reported by the defense that reads it as failed."""
+
+    def prepared_values(self, values: Iterable[Any]) -> AbstractAsyncContextManager[None]: ...
 
 
 @dataclass(frozen=True)
@@ -124,6 +134,7 @@ class ProxyControl:
         guard: Guard,
         locks: TaskLocks | None = None,
         prescan: DefinitionPrescan | None = None,
+        content_prescan: ContentPrescan | None = None,
     ) -> None:
         self._policy = policy
         self._tasks = tasks
@@ -134,6 +145,7 @@ class ProxyControl:
         self._guard = guard
         self._locks = locks or TaskLocks()
         self._prescan = prescan
+        self._content_prescan = content_prescan
         # Keyed by (task, tool, tool definition version, policy version). A
         # repeat `discover`/`authorize_call` for the same combination (one
         # `tools/list` inspects every visible tool; a call re-checks its
@@ -300,9 +312,10 @@ class ProxyControl:
         if definition is None:
             raise RuntimeError(f"no definition for {routed.tool_id} to review its result against")
         event = build(routed, action)
-        reports = await self._inspect(
-            event, authorization.principal, authorization.task, policy, definition
-        )
+        async with self._prepared_content(event):
+            reports = await self._inspect(
+                event, authorization.principal, authorization.task, policy, definition
+            )
         return DeliveryReview(self._guard.review(policy, reports), reports, inspected=True)
 
     async def inspect_instructions(self, server_id: str, text: str) -> tuple[InspectionReport, ...]:
@@ -322,7 +335,9 @@ class ProxyControl:
             registry=self._registry,
             history=await self._history.snapshot(task),
         )
-        reports = await self._runner.inspect(instructions_event(server_id, text), scope)
+        event = instructions_event(server_id, text)
+        async with self._prepared_content(event):
+            reports = await self._runner.inspect(event, scope)
         await self._commit(task, reports)
         return reports
 
@@ -369,6 +384,13 @@ class ProxyControl:
         if self._prescan is None or not self._runner.applies_to(Stage.DISCOVERY):
             return nullcontext()
         return self._prescan.prepared([d.definition for d in definitions])
+
+    def _prepared_content(self, event: Event) -> AbstractAsyncContextManager[None]:
+        if self._content_prescan is None:
+            return nullcontext()
+        return self._content_prescan.prepared_values(
+            text.value for text in delivery_texts(event.content).texts
+        )
 
     def _cacheable(self, reports: Iterable[InspectionReport]) -> bool:
         """A failed inspection may be transient (a timeout, a raised error),

@@ -103,11 +103,41 @@ class ClassifierConfig(BaseModel):
     timeout_seconds: float = Field(default=600.0, gt=0)
 
 
+class InjectionClassifierConfig(BaseModel):
+    """Scan's runtime injection classifier (ADR 0030): a pretrained detector
+    that scores the text of tool results, errors and progress messages ahead
+    of delivery inspection.
+
+    `model` names a supported, pinned detector and `model_dir` holds its
+    files, each hash-checked at startup. `threshold` is the operating
+    threshold on the detector's score. `threshold_status` says how much
+    evidence stands behind it: `provisional` (development screening only;
+    the false-alarm rate on real tool output is unknown) or `validated`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str
+    model_dir: Path
+    threshold: float = Field(gt=0, lt=1)
+    threshold_status: Literal["provisional", "validated"] = "provisional"
+    device: str = "cpu"
+    threads: int | None = Field(default=None, ge=1)
+    # Windows beyond this many per value are not scored, and the value is
+    # reported as only partly scanned.
+    max_windows: int = Field(default=64, ge=1)
+    cache_entries: int = Field(default=10_000, ge=1)
+    # Scoring that takes longer is abandoned and the result fails closed.
+    timeout_seconds: float = Field(default=10.0, gt=0)
+
+
 class ScanConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # Unset: no classifier stage, and `context.scan.poisoning` raises.
     classifier: ClassifierConfig | None = None
+    # Unset: no injection classifier, and `context.scan.injection` raises.
+    injection_classifier: InjectionClassifierConfig | None = None
 
 
 class ProxyConfig(BaseModel):
