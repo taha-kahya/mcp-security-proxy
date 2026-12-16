@@ -106,11 +106,13 @@ nav:
       - decisions/0025-scan-contract-and-rule-stage.md
       - decisions/0026-scan-classifier-stage.md
       - decisions/0027-layered-defenses-and-measured-value.md
+      - decisions/0028-comparative-gateway-benchmark.md
       - decisions/0029-append-only-history-log.md
   - Runbooks:
       - runbooks/codex-qwen-smoke-test.md
       - runbooks/server-admission.md
       - runbooks/scan-classifier.md
+      - runbooks/gateway-benchmark.md
 
 extra_css:
   - assets/site.css
