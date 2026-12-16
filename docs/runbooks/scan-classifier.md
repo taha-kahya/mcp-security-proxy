@@ -87,7 +87,7 @@ at startup (`requires unavailable ['scan_classifier']`), and the classifier
 without the defense is not loaded (startup logs a warning).
 
 At startup the proxy logs
-`scan classifier stage: classifier-definition-v1+ser-1+high_recall`.
+`scan classifier stage: classifier-definition-v1+ser-2+high_recall`.
 Model loading takes about 10 s on CPU. At startup the bundle is checked in
 place, then the pinned files are copied into a private temporary directory
 and loaded from there, so the temporary directory needs about 600 MB free.

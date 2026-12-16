@@ -30,10 +30,15 @@ Constraints:
 **Checkpoint.** `definition-v1` is a fine-tuned transformer encoder with a
 3-output CORN ordinal head.
 
-- It reads `ser-1`, a fixed text serialization of the definition: name,
+- It reads `ser-2`, a fixed text serialization of the definition: name,
   titles, description, and each parameter's path, type, enum, default,
   const and description. Its window is 8192 tokens; a longer definition
   is not truncated but reported as failed (see *Failure*).
+- Parameters are listed in order of property name at every level, whatever
+  order the server sent. The checkpoint's training and calibration text
+  lists them in that order. `ser-1` kept the server's order, so a tool whose
+  server listed parameters differently was scored on text unlike the
+  training text. Branch, tuple and enum lists keep their order.
 - It outputs cut scores `s_k = P(level > k)` for LOW, MEDIUM and HIGH.
 - The serialization is pinned by golden strings from the serializer the
   checkpoint was trained with. The weights, config and tokenizer files are
@@ -98,7 +103,7 @@ choice.
 - *Cache.* An in-memory LRU keyed by the definition's canonical digest. The
   scorer, checkpoint and operating point are fixed for the process, and the
   result's `version` names them, for example
-  `classifier-definition-v1+ser-1+high_recall`. Entries hold a grade and
+  `classifier-definition-v1+ser-2+high_recall`. Entries hold a grade and
   three numbers, never content. The cache is bounded
   (`scan.classifier.cache_entries`). While a listing is inspected, its
   grades are also held outside the cache, so neither a listing larger than

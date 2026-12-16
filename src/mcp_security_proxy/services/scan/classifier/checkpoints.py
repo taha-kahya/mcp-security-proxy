@@ -61,7 +61,7 @@ _GATE = 0.6981630639616991
 
 DEFINITION_V1 = Checkpoint(
     name="definition-v1",
-    serialization="ser-1",
+    serialization="ser-2",
     max_tokens=8192,
     num_labels=3,
     files={

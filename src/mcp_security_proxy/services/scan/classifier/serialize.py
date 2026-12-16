@@ -1,6 +1,6 @@
 """The text the classifier reads: a fixed serialization of a tool definition.
 
-This must match the serialization the checkpoint was trained on (`ser-1`)
+This must match the serialization the checkpoint was trained on (`ser-2`)
 character for character, or its scores and thresholds no longer apply.
 Its output is pinned by golden tests (ADR 0026). Change it only together
 with a new checkpoint and a new `SERIALIZATION_VERSION`.
@@ -11,6 +11,13 @@ with a new checkpoint and a new `SERIALIZATION_VERSION`.
     description: <description>             (only if present)
     parameters:                            (only if the input schema has properties)
     - <path> (<type>; required; title: t; enum: a | b; default: x; const: y): <description>
+
+Parameters are listed in order of property name (Unicode code point
+order) at every level, whatever order the server sent. JSON object order
+carries no meaning, and the checkpoint's training and calibration text
+lists parameters in this order (`ser-2`; `ser-1` kept the server's order).
+Branches of `anyOf`, `oneOf` and `allOf`, tuple `items` and enum values
+keep their order: those are lists.
 
 `<path>` is the property name; a nested property is `parent.child`, an array
 element is `parent[]`, and a branch of `anyOf`, `oneOf` or `allOf` keeps the
@@ -30,7 +37,7 @@ from typing import Any
 
 from mcp_security_proxy.sdk import thaw
 
-SERIALIZATION_VERSION = "ser-1"
+SERIALIZATION_VERSION = "ser-2"
 
 _BRANCH_KEYS = ("anyOf", "oneOf", "allOf")
 
@@ -53,6 +60,11 @@ def _scalar(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
+def _by_name(props: dict[str, Any]) -> list[tuple[str, Any]]:
+    """Properties in name order: the order of the checkpoint's training text."""
+    return sorted(props.items(), key=lambda item: str(item[0]))
+
+
 def _walk(node: Any, path: str, required: bool) -> Iterator[_Node]:
     """Yield (path, node, required) for every schema node below a property, depth first."""
     if not isinstance(node, dict):
@@ -62,7 +74,7 @@ def _walk(node: Any, path: str, required: bool) -> Iterator[_Node]:
     if isinstance(props, dict):
         req = node.get("required")
         req = req if isinstance(req, list) else []
-        for name, child in props.items():
+        for name, child in _by_name(props):
             yield from _walk(child, f"{path}.{name}" if path else name, name in req)
     items = node.get("items")
     if isinstance(items, dict):
@@ -86,7 +98,7 @@ def _schema_nodes(definition: dict[str, Any]) -> Iterator[_Node]:
     if isinstance(props, dict):
         req = schema.get("required")
         req = req if isinstance(req, list) else []
-        for name, child in props.items():
+        for name, child in _by_name(props):
             yield from _walk(child, name, name in req)
     for key in _BRANCH_KEYS:
         branches = schema.get(key)
