@@ -190,7 +190,71 @@ async def test_invalid_scores_are_unknown(scores):
             stage.result("flag")
 
 
-async def test_timeout_leaves_worker_busy_and_discards_late_result():
+async def test_late_cancelled_worker_cannot_claim_scorer_before_next_value(monkeypatch):
+    scorer = FakeScorer()
+    stage = InjectionStage(scorer, POINT)
+    run = stage._run
+    cancelled = threading.Event()
+    cancelled.set()
+    late_done = anyio.Event()
+    is_set = cancelled.is_set
+
+    def check_before_claim():
+        assert stage._busy is None
+        return is_set()
+
+    monkeypatch.setattr(cancelled, "is_set", check_before_claim)
+
+    def interleave(value, budget, cancel, done):
+        # Start the abandoned worker between the availability check and claim.
+        with pytest.raises(RuntimeError, match="injection scoring abandoned"):
+            run("old", _Budget(8), cancelled, late_done)
+        return run(value, budget, cancel, done)
+
+    monkeypatch.setattr(stage, "_run", interleave)
+    async with stage.prepared(["flag"]):
+        assert stage.result("flag").matches
+    assert scorer.calls == [["flag"]]
+
+
+async def test_lost_scorer_claim_retries_the_same_value(monkeypatch):
+    scorer = FakeScorer()
+    stage = InjectionStage(scorer, POINT)
+    run = stage._run
+    other = anyio.Event()
+    attempts = []
+
+    def contend(value, budget, cancel, done):
+        attempts.append(value)
+        if len(attempts) == 1:
+            with patch.object(stage, "_busy", other):
+                return run(value, budget, cancel, done)
+        return run(value, budget, cancel, done)
+
+    monkeypatch.setattr(stage, "_run", contend)
+    async with stage.prepared(["flag"]):
+        assert stage.result("flag").matches
+    assert attempts == ["flag", "flag"]
+    assert scorer.calls == [["flag"]]
+
+
+async def test_short_remaining_deadline_skips_dispatch_even_when_idle(caplog):
+    stage = InjectionStage(FakeScorer(), POINT)
+    # Only 5 ms remain on the caller's deadline, below the 50 ms reserve.
+    with (
+        patch.object(
+            anyio, "current_effective_deadline", return_value=anyio.current_time() + 0.005
+        ),
+        patch.object(anyio.to_thread, "run_sync") as dispatch,
+    ):
+        async with stage.prepared(["flag"]):
+            with pytest.raises(ScanError):
+                stage.result("flag")
+        dispatch.assert_not_called()
+    assert "injection busy values=1" in caplog.text
+
+
+async def test_timeout_leaves_worker_busy_and_discards_late_result(caplog):
     release = threading.Event()
     started = threading.Event()
 
@@ -209,9 +273,15 @@ async def test_timeout_leaves_worker_busy_and_discards_late_result():
             for text in ("flag", "safe"):
                 with pytest.raises(ScanError):
                     stage.result(text)
-        async with stage.prepared(["next"]):
-            with pytest.raises(ScanError):
-                stage.result("next")
+        caplog.clear()
+        with patch.object(anyio.to_thread, "run_sync") as dispatch:
+            async with stage.prepared(["next", "more"]):
+                for text in ("next", "more"):
+                    with pytest.raises(ScanError):
+                        stage.result(text)
+            dispatch.assert_not_called()
+        assert "injection busy values=2" in caplog.text
+        assert "TimeoutError" not in caplog.text
         assert scorer.calls == [["flag"]]
     finally:
         release.set()
@@ -378,11 +448,11 @@ async def test_an_abandoned_worker_stops_at_its_next_batch_and_frees_the_scorer(
         with pytest.raises(ScanError):
             stage.result(long_text)
     assert first_batch.is_set()
+    done = stage._busy
     release.set()
-    for _ in range(200):  # until the worker returns
-        if not stage._busy.locked():
-            break
-        await anyio.sleep(0.01)
+    assert done is not None
+    with anyio.fail_after(2):
+        await done.wait()
     assert len(scorer.calls) == 1, "the abandoned worker kept scoring"
     scorer.calls.clear()
     async with stage.prepared(["flag"]):

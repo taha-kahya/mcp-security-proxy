@@ -111,7 +111,8 @@ class InjectionStage:
         self._cache: LruCache[_Entry] = LruCache(cache_entries)
         self._held: dict[_Key, _Entry] = {}
         self._lock = anyio.Lock()
-        self._busy = threading.Lock()
+        self._worker_lock = threading.Lock()
+        self._busy: anyio.Event | None = None
 
     def _key(self, value: Any) -> _Key:
         return canonical_digest(value), self._scorer.version, self.operating_point
@@ -195,7 +196,15 @@ class InjectionStage:
                 entries[key] = entry
         if len(entries) == len(listing):
             return
-        async with self._lock:
+        # Reserve 10% of the deadline (up to 50 ms) for a useful batch.
+        cutoff = anyio.current_effective_deadline() - min(0.05, self._timeout / 10)
+        with anyio.move_on_at(cutoff) as waiting:
+            await self._lock.acquire()
+        if waiting.cancelled_caught:
+            logger.error("injection busy values=%d", len(listing) - len(entries))
+            return
+        failed = 0
+        try:
             for key, value in listing.items():
                 if key in entries:
                     continue
@@ -210,37 +219,66 @@ class InjectionStage:
                         )
                         continue
                     call_limited = budget.remaining < self._max_windows
-                    # A cancelled progress review can leave one batch running.
-                    # Wait within prepared's deadline without tying up a thread.
-                    while self._busy.locked():
-                        await anyio.sleep(0.01)
-                    cancel = threading.Event()
                     try:
-                        entry = await anyio.to_thread.run_sync(
-                            self._run, value, budget, cancel, abandon_on_cancel=True
-                        )
+                        entry = await self._dispatch(value, budget, cutoff)
                     except Exception as exc:
                         logger.error("injection failed values=1 error=%s", type(exc).__name__)
+                        failed += 1
                         continue
-                    except BaseException:
-                        # Timed out or cancelled: the abandoned worker stops at
-                        # its next batch instead of holding the scorer.
-                        cancel.set()
-                        raise
+                    if entry is None:
+                        logger.error(
+                            "injection busy values=%d", len(listing) - len(entries) - failed
+                        )
+                        return
                     if call_limited and not entry.result.complete:
                         entry.call_only = True
                     else:
                         self._cache.put(key, entry)
                 entries[key] = entry
+        finally:
+            self._lock.release()
 
-    def _run(self, value: Any, budget: _Budget, cancel: threading.Event) -> _Entry:
-        # A cancelled worker may start late or outlive the async lock.
-        if not self._busy.acquire(blocking=False):
-            raise RuntimeError("scorer still busy")
+    async def _dispatch(self, value: Any, budget: _Budget, cutoff: float) -> _Entry | None:
+        cancel = threading.Event()
+        while anyio.current_time() < cutoff:
+            with self._worker_lock:
+                busy = self._busy
+            if busy is not None:
+                # An abandoned batch can outlive the async lock.
+                with anyio.move_on_at(cutoff):
+                    await busy.wait()
+                continue
+            done = anyio.Event()
+            try:
+                entry = await anyio.to_thread.run_sync(
+                    self._run, value, budget, cancel, done, abandon_on_cancel=True
+                )
+            except BaseException:
+                # Serialize cancellation with the worker's check and claim.
+                with self._worker_lock:
+                    cancel.set()
+                raise
+            if entry is not None:
+                return entry
+            # Lost the claim. Retry this value within the original deadline.
+        return None
+
+    def _run(
+        self, value: Any, budget: _Budget, cancel: threading.Event, done: anyio.Event
+    ) -> _Entry | None:
+        with self._worker_lock:
+            _check_cancel(cancel)
+            if self._busy is not None:
+                return None
+            self._busy = done
         try:
             return self._score(value, budget, cancel)
         finally:
-            self._busy.release()
+            with self._worker_lock:
+                self._busy = None
+            # Only an abandoned worker can have a waiter.
+            if cancel.is_set():
+                anyio.from_thread.run_sync(done.set)
 
     def _append(self, pack: _Unit, leaf: TextLeaf, text: str) -> bool:
         if len(pack.text) + 1 + len(text) > self._pack_chars:

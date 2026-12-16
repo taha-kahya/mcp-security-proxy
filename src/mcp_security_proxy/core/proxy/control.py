@@ -267,6 +267,10 @@ class ProxyControl:
     async def review_result(
         self, authorization: CallAuthorization, result: types.CallToolResult
     ) -> DeliveryReview:
+        """Review a tool result before delivery.
+
+        Callers must not hold `serialized(principal)`. This method acquires it internally.
+        """
         return await self._review_delivery(
             authorization,
             lambda routed, action: delivery_event(
@@ -277,7 +281,10 @@ class ProxyControl:
     async def review_error(
         self, authorization: CallAuthorization, error: types.ErrorData
     ) -> DeliveryReview:
-        """An upstream JSON-RPC error goes through delivery inspection too (I3)."""
+        """An upstream JSON-RPC error goes through delivery inspection too (I3).
+
+        Callers must not hold `serialized(principal)`. This method acquires it internally.
+        """
         return await self._review_delivery(
             authorization,
             lambda routed, action: error_event(
@@ -288,7 +295,10 @@ class ProxyControl:
     async def review_progress(
         self, authorization: CallAuthorization, progress: float, total: float | None, message: str
     ) -> DeliveryReview:
-        """A progress message goes through delivery inspection before it is relayed (I3)."""
+        """A progress message goes through delivery inspection before it is relayed (I3).
+
+        Callers must not hold `serialized(principal)`. This method acquires it internally.
+        """
         return await self._review_delivery(
             authorization,
             lambda routed, action: progress_event(
@@ -324,7 +334,8 @@ class ProxyControl:
         """A server's `initialize` instructions, inspected once at startup (I4).
 
         They reach every agent, so they are inspected as the proxy's own
-        startup principal rather than any agent's.
+        startup principal rather than any agent's. Callers must not hold
+        `serialized(STARTUP_PRINCIPAL)`. This method acquires it internally.
         """
         if not self._runner.applies_to(Stage.BEFORE_DELIVERY):
             return ()

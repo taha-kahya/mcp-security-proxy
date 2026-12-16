@@ -5,6 +5,7 @@ import threading
 
 import pytest
 from mcp import types
+from mcp.shared.exceptions import MCPError
 
 from mcp_security_proxy.core.proxy.orchestrator import _ProgressRelay
 from mcp_security_proxy.defenses.indirect.result_classifier import create
@@ -68,6 +69,48 @@ async def test_same_principal_can_list_tools_during_result_scoring():
         result = await call
     # With the LRU disabled, only the prepared context can supply evidence.
     assert result.content == [types.TextContent(text="ok")]
+
+
+@pytest.mark.parametrize("error", [False, True])
+async def test_same_principal_can_authorize_another_call_during_delivery(error):
+    scorer = BlockingScorer()
+    stage = InjectionStage(scorer, OperatingPoint(0.5), cache_entries=0)
+    dispatched = asyncio.Event()
+    sink = MemorySink()
+
+    async def respond():
+        if len(upstream.calls) == 2:
+            dispatched.set()
+            text = "second"
+        elif error:
+            raise MCPError(-32000, "first error")
+        else:
+            text = "first"
+        return types.CallToolResult(content=[types.TextContent(text=text)])
+
+    upstream = FakeUpstream(respond)
+    proxy = _proxy(stage, upstream, sink)
+
+    async def first_call():
+        if error:
+            with pytest.raises(MCPError, match="first error"):
+                await proxy.call_tool(ALICE, "server__fetch", {})
+        else:
+            result = await proxy.call_tool(ALICE, "server__fetch", {})
+            assert result.content == [types.TextContent(text="first")]
+
+    async with asyncio.TaskGroup() as group:
+        first = group.create_task(first_call())
+        try:
+            assert await asyncio.to_thread(scorer.started.wait, 2)
+            second = group.create_task(proxy.call_tool(ALICE, "server__fetch", {}))
+            # Dispatch requires both authorization and reservation.
+            await asyncio.wait_for(dispatched.wait(), 1)
+            assert not first.done()
+        finally:
+            scorer.release.set()
+    assert second.result().content == [types.TextContent(text="second")]
+    assert len(sink.of_kind(DeliveryRecord)) == 2
 
 
 @pytest.mark.parametrize("frees", [True, False])
