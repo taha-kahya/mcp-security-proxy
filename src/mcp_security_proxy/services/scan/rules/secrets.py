@@ -33,7 +33,7 @@ _FORMATS: tuple[tuple[str, re.Pattern[str], Confidence], ...] = (
         # The bounds keep the scan linear.
         re.compile(
             r"\bsk-(?!ant-)(?:"
-            r"(?:proj|svcacct|admin)-(?=[A-Za-z_-]{0,64}[0-9])[A-Za-z0-9_-]{20,}"
+            r"(?:proj|svcacct|admin|None)-(?=[A-Za-z_-]{0,64}[0-9])[A-Za-z0-9_-]{20,}"
             r"|(?:[a-z0-9]{1,12}-){0,2}(?=[A-Za-z]{0,64}[0-9])[A-Za-z0-9]{20,}"
             r")"
         ),

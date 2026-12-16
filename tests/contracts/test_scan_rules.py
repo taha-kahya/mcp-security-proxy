@@ -276,6 +276,7 @@ SECRETS = [
     pytest.param(f"sk-proj-{_RUN[:19]}-{_RUN[:17]}_{_RUN}", "openai_api_key", id="openai-project"),
     pytest.param("sk-svcacct-aB3-dE_fG-hI_jK-lM_nO-pQ", "openai_api_key", id="openai-short-runs"),
     pytest.param(f"sk-admin-{_RUN}", "openai_api_key", id="openai-admin"),
+    pytest.param("sk-None-aB3-dE_fG-hI_jK-lM_nO-pQ", "openai_api_key", id="openai-user"),
     pytest.param("sk-" + "0f3a9c7e" * 4, "openai_api_key", id="sk-hex"),
     pytest.param("sk-or-v1-" + "0f3a9c7e" * 8, "openai_api_key", id="sk-vendor-prefix"),
     pytest.param(f"sk-ant-api03-{_RUN}", "anthropic_api_key", id="anthropic"),
@@ -296,6 +297,7 @@ SECRETS_BENIGN = [
     pytest.param(".sk-estimator-checkbox-wrapper { margin: 0 }", id="sk-css-class"),
     pytest.param("see sk-release-notes-2025-final-draft", id="sk-name-with-a-year"),
     pytest.param("sk-proj-overview-checkbox-wrapper", id="sk-proj-name"),
+    pytest.param("sk-None-selected-checkbox-wrapper", id="sk-none-name"),
     pytest.param("sk-internationalizationhelpers", id="sk-long-word"),
 ]
 
@@ -312,7 +314,7 @@ async def test_secrets_benign_twins_are_clean(text: str) -> None:
     assert await _scan(Detector.SECRETS, text) == ()
 
 
-@pytest.mark.parametrize("text", ["sk-proj-", "sk-a-", "sk-", "sk-proj-abc_"])
+@pytest.mark.parametrize("text", ["sk-proj-", "sk-None-", "sk-a-", "sk-", "sk-proj-abc_"])
 async def test_repeated_key_prefixes_scan_in_linear_time(text: str) -> None:
     await _scan(Detector.SECRETS, "warm up")
     started = time.perf_counter()
