@@ -260,3 +260,15 @@ are on the [native agent benchmark](native-agent-benchmark.md) page.
   policy. The Flag and Allow arms add a benchmark-only MEDIUM policy.
 - **Classifiers:** Standard at its `high_recall` setting, Advanced at
   `balanced`. Candidate X was run in the same harness with the same rules.
+- **Parameter order.** These runs used the classifier text from before
+  [#57](https://github.com/taha-kahya/mcp-security-proxy/pull/57), which
+  listed a tool's parameters in the order its server sent them. #57 lists
+  them by name, as in the checkpoint's training text. Every result above
+  holds after #57:
+  - Every definition in the definition set already lists its parameters by
+    name, so its classifier text is the same under both orders.
+  - In the gateway corpus, the text changes for one definition: the
+    replacement tool in the rug-pull case. Re-scored under #57, Standard
+    still grades it CRITICAL, and Advanced grades it HIGH instead of
+    CRITICAL. Both grades are blocked, and a rule stops that case in every
+    configuration above anyway.

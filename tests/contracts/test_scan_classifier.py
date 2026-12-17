@@ -252,6 +252,54 @@ def test_list_order_is_kept() -> None:
     )
 
 
+_MARK = "unread-marker"
+_TEXT = {"type": "string", "description": _MARK}
+
+
+def _prop(schema: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "object", "properties": {"x": schema}}
+
+
+@pytest.mark.parametrize(
+    "input_schema",
+    [
+        pytest.param({"type": "object", "description": _MARK}, id="schema-description"),
+        pytest.param({"type": "object", "title": _MARK}, id="schema-title"),
+        pytest.param(
+            {"properties": {"x": {"$ref": "#/$defs/d"}}, "$defs": {"d": _TEXT}}, id="defs"
+        ),
+        pytest.param(
+            {"properties": {"x": {"$ref": "#/definitions/d"}}, "definitions": {"d": _TEXT}},
+            id="definitions",
+        ),
+        pytest.param({"type": "object", "additionalProperties": _TEXT}, id="additional"),
+        pytest.param(_prop({"type": "object", "additionalProperties": _TEXT}), id="nested-add"),
+        pytest.param(
+            _prop({"type": "object", "patternProperties": {"^a": _TEXT}}), id="pattern-props"
+        ),
+        pytest.param(_prop({"type": "object", "propertyNames": _TEXT}), id="property-names"),
+        pytest.param(_prop({"type": "object", "dependentSchemas": {"a": _TEXT}}), id="dependent"),
+        pytest.param(_prop({"type": "array", "prefixItems": [_TEXT]}), id="prefix-items"),
+        pytest.param(_prop({"type": "array", "contains": _TEXT}), id="contains"),
+        pytest.param(_prop({"not": _TEXT}), id="not"),
+        pytest.param(_prop({"if": _TEXT, "then": _TEXT, "else": _TEXT}), id="if-then-else"),
+        pytest.param(_prop({"type": "string", "examples": [_MARK]}), id="examples"),
+        pytest.param(_prop({"type": "string", "pattern": _MARK}), id="pattern"),
+        pytest.param(_prop({"type": "string", "format": _MARK}), id="format"),
+        pytest.param(_prop({"type": "string", "x-note": _MARK}), id="unknown-keyword"),
+    ],
+)
+def test_fields_the_classifier_does_not_read(input_schema: dict[str, Any]) -> None:
+    """The known schema-coverage gap (ADR 0026): text in these fields never
+    reaches the classifier. Reading them changes the text, so a change here
+    needs a new checkpoint and `SERIALIZATION_VERSION`."""
+    assert _MARK not in serialize_tool({"name": "t", "inputSchema": input_schema})
+
+
+def test_the_output_schema_is_not_read() -> None:
+    assert _MARK not in serialize_tool({"name": "t", "outputSchema": _prop(_TEXT)})
+
+
 # --- grading ----------------------------------------------------------------
 
 T = Thresholds(gate=0.5, high=0.2, critical=0.1)

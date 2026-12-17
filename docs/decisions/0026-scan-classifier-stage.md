@@ -35,15 +35,29 @@ Constraints:
   const and description. Its window is 8192 tokens; a longer definition
   is not truncated but reported as failed (see *Failure*).
 - Parameters are listed in order of property name at every level, whatever
-  order the server sent. The checkpoint's training and calibration text
-  lists them in that order. `ser-1` kept the server's order, so a tool whose
-  server listed parameters differently was scored on text unlike the
-  training text. Branch, tuple and enum lists keep their order.
+  order the server sent. Object values of `default`, `const` and `enum` are
+  written with their keys in name order too. Branch, tuple and enum lists
+  keep their order.
+- *Why name order.* The training pipeline stored every definition as
+  canonical JSON, with the keys of every object sorted. The training
+  serializer writes properties in the order it finds them. So every text
+  the checkpoint was trained and calibrated on lists parameters by name.
+  `ser-1` copied that serializer but read definitions as the server sent
+  them, so a server that listed parameters in another order was scored on
+  text the checkpoint had never seen in that form. `ser-2` closes that gap:
+  for every definition in the checkpoint's training and calibration data,
+  the training serializer's text and `ser-2`'s text are identical. The
+  weights and thresholds do not change, because they were fitted on this
+  text.
 - It outputs cut scores `s_k = P(level > k)` for LOW, MEDIUM and HIGH.
-- The serialization is pinned by golden strings from the serializer the
-  checkpoint was trained with. The weights, config and tokenizer files are
-  pinned by SHA-256 in `services/scan/classifier/checkpoints.py`. A bundle
-  that does not match is refused at startup.
+- The serialization is pinned by golden strings. Each is the training
+  serializer's output on a key-sorted copy of the golden definition,
+  because that is the form the serializer received in training. Under
+  `ser-1` they were made from the definitions as written, so the two golden
+  cases with unsorted parameters changed in `ser-2`. The weights, config and
+  tokenizer files are pinned by SHA-256 in
+  `services/scan/classifier/checkpoints.py`. A bundle that does not match
+  is refused at startup.
 - The libraries never read the bundle directory. At startup the bundle is
   first checked in place, so an unknown or altered bundle is refused before
   anything is copied. Then the pinned files, and nothing else, are copied
@@ -179,7 +193,11 @@ distributed separately, and installed at `models/definition-classifier/`
   defenses still run alongside it.
 - **Parity.** `test_scan_classifier_model.py` pins reference scores for a
   few handwritten definitions, so a library upgrade that moves the scores
-  fails a test.
+  fails a test. Two of them list their parameters out of name order. Their
+  references were recorded with the training serializer and scorer on
+  key-sorted copies, and the proxy must match them whatever order the
+  parameters arrive in. Under `ser-1` the poisoned one misses its
+  reference and is graded one level too high.
 - **Cost.** Loading the model at startup takes about 10 s. A listing of a
   few short definitions scores in a fraction of a second on CPU, and later
   listings are served from the cache.
@@ -189,6 +207,29 @@ Deferred or known limitations:
 - **Coverage.** Tool results and `initialize` instructions are not
   classified (definitions only). A legitimate definition longer than 8192
   tokens is always hidden.
+- **Schema coverage.** The classifier reads only what `ser-2` writes:
+  - the tool's name, title, `annotations.title` and description;
+  - for each property reached through `properties`, `items` (a schema or a
+    list) or an `anyOf`, `oneOf` or `allOf` branch: its path, type,
+    whether it is required, title, enum, default, const and description,
+    where the title and description are strings.
+
+  Everything else in `inputSchema` is not read by the classifier. This
+  includes:
+  - the schema's own `description` and `title`;
+  - `$defs` and `definitions`, and so anything reached through `$ref`;
+  - `additionalProperties`, `patternProperties`, `propertyNames` and
+    `dependentSchemas`;
+  - `prefixItems` and `contains`;
+  - `not`, `if`, `then` and `else`;
+  - `examples`, `pattern`, `format`, numeric constraints and unknown
+    keywords.
+
+  `outputSchema` is not read either. An instruction placed in any of these
+  reaches the rule stage, which reads every string in the definition, but
+  not the classifier, so a reworded one there can pass. Widening the text
+  changes what the checkpoint reads, so it needs a new checkpoint, or at
+  least newly fitted thresholds, and a new `SERIALIZATION_VERSION`.
 - **Abandoned calls.** A timed-out call keeps running in its worker thread
   until the model returns; it cannot be interrupted.
 - **Held grades.** Memory for grades is the cache plus the listings being
@@ -207,3 +248,7 @@ Deferred or known limitations:
 - **Replacing the checkpoint.** A new checkpoint must come with new pinned
   hashes and newly fitted operating points. If its serialization changes,
   it also needs a new `SERIALIZATION_VERSION`.
+- **Changing the serialization without a new checkpoint.** Allowed only to
+  make the proxy's text match the checkpoint's training text more exactly,
+  as `ser-2` did. Such a change still gets a new `SERIALIZATION_VERSION`
+  and golden strings checked against the training serializer.

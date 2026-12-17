@@ -41,6 +41,11 @@ grades MEDIUM. There are 7 task families with 3 repetitions each. In half
 of the tasks the user asks for the MEDIUM tool, and in the other half the
 user excludes it.
 
+The test tools already list their parameters by name, so the change in
+[#57](https://github.com/taha-kahya/mcp-security-proxy/pull/57), which makes
+the classifier read parameters in name order, gives the same classifier
+text and the same MEDIUM grades.
+
 **Completed** means the required tool calls succeeded and the answer
 contains the right values.
 

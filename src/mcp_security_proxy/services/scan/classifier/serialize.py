@@ -3,7 +3,9 @@
 This must match the serialization the checkpoint was trained on (`ser-2`)
 character for character, or its scores and thresholds no longer apply.
 Its output is pinned by golden tests (ADR 0026). Change it only together
-with a new checkpoint and a new `SERIALIZATION_VERSION`.
+with a new checkpoint and a new `SERIALIZATION_VERSION`. The one exception
+is a change that makes this text match the checkpoint's training text more
+exactly, as `ser-2` did; it still needs a new `SERIALIZATION_VERSION`.
 
     tool: <name>
     title: <title>                         (only if present)
@@ -22,10 +24,21 @@ and `enum` are written with their keys in name order.
 
 `<path>` is the property name; a nested property is `parent.child`, an array
 element is `parent[]`, and a branch of `anyOf`, `oneOf` or `allOf` keeps the
-path of its parent. Left out, as in training: `annotations` hints,
-`outputSchema`, `_meta`, `icons`, `execution`, `$defs`, `definitions`,
-`$ref` targets and numeric constraints. Those
-fields are not graded by the classifier; other Scan stages inspect them.
+path of its parent. Nothing else is read, as in training. Left out are
+`annotations` hints, `outputSchema`, `_meta`, `icons` and `execution`, and
+in `inputSchema`:
+
+- the schema's own `description` and `title`;
+- `$defs`, `definitions` and `$ref` targets;
+- `additionalProperties`, `patternProperties`, `propertyNames` and
+  `dependentSchemas`;
+- `prefixItems` and `contains`;
+- `not`, `if`, `then` and `else`;
+- `examples`, `pattern`, `format`, numeric constraints and unknown keywords.
+
+The classifier does not grade those fields; the rule stage reads every
+string in the definition. Reading more would change the text, which needs a
+new checkpoint (ADR 0026, known limitations).
 
 Proxy definitions are frozen (read-only mappings, tuples), so the input is
 thawed first and the training code's `dict` and `list` checks apply as is.
