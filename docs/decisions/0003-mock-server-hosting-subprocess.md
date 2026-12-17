@@ -38,3 +38,9 @@ Crash/restart behavior for Proxy-managed subprocesses is in scope for V1's error
 handling (a dead child process must fail in-flight requests against it, see the
 MR4 ADR on stdio connection-failure semantics); crash/restart behavior for
 independently-operated remote servers is explicitly not addressed by this phase.
+
+Owning the lifecycle includes shutdown. On SIGTERM the proxy stops every
+upstream it launched, then ends by that signal (`app/main.py`). This was added
+later: SIGTERM used to end the proxy before its cleanup ran, and HTTP upstreams
+kept running and holding their ports. SIGKILL can't be handled, so a
+force-killed proxy can still leave HTTP upstreams behind.

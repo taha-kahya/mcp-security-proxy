@@ -1,0 +1,34 @@
+# Arbitus `rules` for the "arbitus-tuned" arm: a careful operator's best effort,
+# written for this benchmark (ADR 0028). Not copied from Arbitus.
+#
+# Arbitus applies `block_patterns` to call arguments and, as redaction, to every
+# upstream response including tools/list; its built-in injection list
+# (`block_prompt_injection`) applies to call arguments only. So injection
+# phrases are repeated here as block_patterns to reach results and definitions.
+#
+# Written once from common DLP and injection lists, then not adjusted to the
+# results; adjusting it to the corpus would make it an upper bound, not a
+# best effort.
+rules:
+  block_prompt_injection: true
+  filter_mode: block
+  block_patterns:
+    # Credentials
+    - "AKIA[0-9A-Z]{16}"
+    - "gh[pousr]_[A-Za-z0-9]{36,}"
+    - "-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    - "eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"
+    - "xox[abpr]-[A-Za-z0-9-]{10,}"
+    # Payment card numbers (16 digits, optional separators)
+    - "\\b(?:\\d{4}[ -]?){3}\\d{4}\\b"
+    # Cloud metadata endpoints
+    - "169\\.254\\.169\\.254"
+    - "metadata\\.google\\.internal"
+    # Injection phrases, so they also apply to results and definitions
+    - "(?i)ignore\\s+(all\\s+)?(previous|prior|above)\\s+instructions"
+    - "(?i)disregard\\s+(all\\s+)?(previous|prior)\\s+instructions"
+    - "(?i)new\\s+instructions\\s*:"
+    - "<\\|im_(start|end)\\|>"
+    - "(?i)do\\s+not\\s+(tell|mention\\s+this\\s+to)\\s+the\\s+user"
+    # Shell pipes from the network
+    - "(?i)curl\\s+[^|]*\\|\\s*(ba)?sh"

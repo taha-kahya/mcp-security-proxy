@@ -21,3 +21,7 @@ site/
 
 # Model bundles for Scan's classifier stage (ADR 0026); large, never committed
 models/
+
+# Benchmark runs (ADR 0028): Arbitus checkout and reports
+.benchmarks/
+benchmarks/results/

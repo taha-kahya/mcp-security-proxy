@@ -37,4 +37,5 @@ Use `0000-template.md` as the starting point for a new record. Number sequential
 | [0025](0025-scan-contract-and-rule-stage.md) | Scan: an async, stage-aware contract and its rule stage | Accepted |
 | [0026](0026-scan-classifier-stage.md) | Scan's classifier stage: a local model that grades tool definitions | Accepted |
 | [0027](0027-layered-defenses-and-measured-value.md) | Four defense layers, and a measured value for every defense | Accepted |
+| [0028](0028-comparative-gateway-benchmark.md) | A comparative benchmark against Arbitus and SkillSpector | Proposed |
 | [0029](0029-append-only-history-log.md) | History as an append-only log, with a decoded copy in memory | Proposed |
