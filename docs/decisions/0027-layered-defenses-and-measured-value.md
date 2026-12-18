@@ -184,6 +184,13 @@ family's essential L1 and L2 checks come before more L3 or L4 work on it:
 5. L3 beyond definitions (tool results, server instructions), only after
    the corpus can measure its benign cost.
 
+*Order changed after acceptance:* the Cross-tool track now comes before
+items 1 and 2, starting with C3 (secrets in arguments). It had no enabled
+defense, and C3 needs only Scan's existing detector. The corpus would not
+measure these defenses' benign cost: it holds tool definitions, and they
+inspect calls. Until a corpus of benign calls exists, their MRs report
+twins only and say so.
+
 ## Alternatives considered
 
 - **Keep organising by category only.** The categories stay as tracks (ADR

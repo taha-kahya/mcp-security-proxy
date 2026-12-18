@@ -51,8 +51,8 @@ that deliver it.
 
 | Attack type | Arbitus | NVIDIA SkillSpector | Our improvement |
 |---|---|---|---|
-| **Secret sent out in arguments**<br>`send_message(body="AKIA…")` | Operator-defined patterns on arguments, encoding-aware, with block or redact mode. | E1–E5: exfiltration patterns in source code (static). | **[C3, C4]**<br>• Combine the secret match with the call's operation and destination, so writing a key to an internal vault isn't treated like sending it outside.<br>• Redact with the JSON Pointers we already record. |
-| **Read something sensitive, then send it out**<br>Read `customers`, then `send_message` to an outside address. | *Not covered.* Only per-call checks and approvals; it doesn't connect calls. | Taint tracking from source to sink, but in code at install time. | **[C1, C3]**<br>• A runtime flow rule over the task's History: sensitive or untrusted read, then external send.<br>• Sensitivity comes from operator config and from a `sensitivity.observed` signal raised when a response contains a secret.<br>• Works even when injection detection failed; a missing signal is unknown, not safe. |
+| **Secret sent out in arguments**<br>`send_message(body="AKIA…")` | Operator-defined patterns on arguments, encoding-aware, with block or redact mode. | E1–E5: exfiltration patterns in source code (static). | **[C3, C4, C5]**<br>• Combine the secret match with the call's operation and destination, so writing a key to an internal vault isn't treated like sending it outside.<br>• Redact with the JSON Pointers we already record. |
+| **Read something sensitive, then send it out**<br>Read `customers`, then `send_message` to an outside address. | *Not covered.* Only per-call checks and approvals; it doesn't connect calls. | Taint tracking from source to sink, but in code at install time. | **[C1, C5]**<br>• A runtime flow rule over the task's History: sensitive or untrusted read, then external send.<br>• Sensitivity comes from operator config and from a `sensitivity.observed` signal raised when a response contains a secret.<br>• Works even when injection detection failed; a missing signal is unknown, not safe. |
 | **Calls to internal or metadata endpoints**<br>`fetch("http://169.254.169.254/…")` reads cloud credentials. | *Not covered.* | SSRF1: cloud metadata endpoints such as `169.254.169.254` and `metadata.google.internal`, in code. | **[C2, S3]**<br>• Classify the call's destination as private, link-local, metadata or external from the URL argument.<br>• No DNS lookup (defenses have no I/O); a hostname that can't be classified is unknown. |
 
 ### Temporal: change and behaviour over time
@@ -116,7 +116,8 @@ flowchart LR
   subgraph CT["Cross-tool"]
     C1["C1 · adapters + exfiltration"]
     C2["C2 · destination"]
-    C3["C3 · secret_egress + signal"]
+    C3["C3 · secret_egress"]
+    C5["C5 · sensitivity signal"]
     C4["C4 · redact outcome"]
   end
   subgraph TE["Temporal"]
@@ -137,7 +138,8 @@ flowchart LR
   S3 --> C2
   S3 --> E2
   C1 --> C2
-  C1 --> C3
+  C1 --> C5
+  C3 --> C5
   C3 --> C4
   D2 --> D5
   I1 --> I3
@@ -149,7 +151,7 @@ flowchart LR
   Indirect and Cross-tool; S3 unblocks two across Cross-tool and Environment.
 - **Independent from day one.** D1, T1, C1, T2, E1 need nothing but S1, so
   their owners start while S2 and S3 are being built.
-- **Longest chain.** S1 → S2 → C3 → C4, with C1 also needed before C3. Scan is
+- **Longest chain.** S1 → S2 → C3 → C4. Scan is
   the critical path, so staff it first.
 
 ### Phases
@@ -163,7 +165,7 @@ that can start as soon as S1 merges.
 | **Shared** (lead or SDK owner, done first) | S1 | S2 ★, S3 ★ | S4 | S5 |
 | **Direct** (tool and server metadata) | D0 | D1 ★, D2 | D3, D4 | D5 |
 | **Indirect** (content the agent reads) | I0 | I1 | I2, I4 | I3 |
-| **Cross-tool** (combinations of calls) | C0 | C1 ★ | C2, C3 | C4 |
+| **Cross-tool** (combinations of calls) | C0 | C1 ★ | C2, C3 | C4, C5 |
 | **Temporal** (change over time) | T0 | T1 ★, T2 ★ | Nothing planned | Invalidating approvals moves to V5 |
 | **Environment** (server launch and reach) | E0 | E1 ★ | E2 | Nothing planned |
 
@@ -188,10 +190,11 @@ that can start as soon as S1 merges.
 | I3 | core, skill | Sends errors and notifications through inspection and extends I1 to them. | I1 | — |
 | I4 | core, skill | Proxies the server's initialize `instructions`, prompts and resources, each through its own inspection stage and never forwarded uninspected by default, and extends I1 to them ([ADR 0023](../decisions/0023-evaluation-readiness-and-transparent-mode.md), decision 7). | I1 | — |
 | C0 | docs | Describes cross-tool attacks such as read-then-exfiltrate, with public examples and their benign twins. | S1 | — |
-| C1 ★ | core, skill | Teaches tool adapters to read resource, destination and sensitivity from arguments, and flags a sensitive read followed by an external send. | S1 only | C2 · C3 |
+| C1 ★ | core, skill | Teaches tool adapters to read resource, destination and sensitivity from arguments, and flags a sensitive read followed by an external send. | S1 only | C2 · C5 |
 | C2 | skill | Flags calls whose destination is internal or a cloud metadata endpoint. | C1 · S3 | — |
-| C3 | ADR, skill | Flags secrets in outgoing arguments, and records a signal when a response contains a secret so C1 can use it. | S2 · C1 | C4 |
+| C3 | skill | Flags secrets in outgoing arguments, graded by what the operator says the tool does. | S2 | C4 · C5 |
 | C4 | core | Lets policy redact the flagged parts of calls and results instead of blocking them. | C3 | — |
+| C5 | ADR, skill | Records a signal when a response contains a secret, so C1 treats that read as sensitive, and grades C3 by destination. | C1 · C3 | — |
 | T0 | docs | Describes rug pulls and runaway loops, with public examples and their benign twins. | S1 | — |
 | T1 ★ | skill | Limits how many calls a task can make within a time window. | S1 only | — |
 | T2 ★ | core, skill | Refreshes definitions when a server announces a change, and grades each change against the approved version. | S1 only | — |
@@ -201,7 +204,9 @@ that can start as soon as S1 merges.
 
 ### Coordination
 
-- **C3's signal** is a contract between producer and consumer; the Cross-tool
+- **C5 was split from C3**, so the secret rule, which needs only S2, doesn't
+  wait for C1's adapters. ADR 0024 calls the signal C3's.
+- **C5's signal** is a contract between producer and consumer; the Cross-tool
   and Indirect owners both approve its ADR.
 - **Shared core files.** D5 and C4 both change Guard and policy enforcement,
   and S2, S3, C1, D4, E1 and I4 each bump the SDK minor version. The lead orders
