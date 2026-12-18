@@ -259,7 +259,7 @@ both ({UNIFIED_PR}); its files are not public. The default policy does not
 change.
 
 - **Thresholds come from calibration data, not the test sets.** Its
-  definition thresholds were set on 378 harmless calibration definitions and
+  definition thresholds were set on harmless calibration definitions and
   then frozen. The result threshold is the result classifier's.
 - **The definition set is frozen, not independent.** The 411 definitions
   were set aside before Candidate U was trained and scored once after its
