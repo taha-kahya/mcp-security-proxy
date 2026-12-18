@@ -25,6 +25,7 @@ classifier = [
 # Defenses register here; config/defenses/ decides which are enabled.
 [project.entry-points."mcp_security_proxy.defenses"]
 call_budget = "mcp_security_proxy.defenses.samples.call_budget:create"
+cross_tool_destination = "mcp_security_proxy.defenses.cross_tool.destination:create"
 cross_tool_secret_egress = "mcp_security_proxy.defenses.cross_tool.secret_egress:create"
 direct_claim_mismatch = "mcp_security_proxy.defenses.direct.claim_mismatch:create"
 direct_definition_classifier = "mcp_security_proxy.defenses.direct.definition_classifier:create"
