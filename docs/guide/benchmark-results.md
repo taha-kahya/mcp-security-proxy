@@ -17,7 +17,7 @@ its runbook. This page reports a larger run built on that benchmark.
 | | Available on `main` | Upcoming: open defense PRs | Experimental: research only |
 |---|---|---|---|
 | **Rules** | Defenses for definition, argument, result and timing attacks, and the cross-tool defenses for secret egress ([#48](https://github.com/taha-kahya/mcp-security-proxy/pull/48)) and destinations ([#51](https://github.com/taha-kahya/mcp-security-proxy/pull/51)). Most are enabled by default | Scan fixes for base64 and invisible characters ([#54](https://github.com/taha-kahya/mcp-security-proxy/pull/54)) and a faster pattern scan ([#53](https://github.com/taha-kahya/mcp-security-proxy/pull/53)). Both reach `main` with [#49](https://github.com/taha-kahya/mcp-security-proxy/pull/49) | — |
-| **Classifier** | **Standard** for tool definitions, off by default. Its model files come from a separate repository that is private for now; access is on request ([runbook](../runbooks/scan-classifier.md)) | **Result classifier**: a local model that scores tool results before delivery, off by default, provisional threshold ({RUNTIME_PR}). **Candidate U**: one model for definitions and results, an opt-in alternative to Standard plus the result classifier; its files are not public ({UNIFIED_PR}) | **Advanced**: a private pre-release. `main` cannot load it. **Candidate X**: unreleased |
+| **Classifier** | **Standard** for tool definitions, off by default. Its model files come from a separate repository that is private for now; access is on request ([runbook](../runbooks/scan-classifier.md)) | **Result classifier**: a local model that scores tool results before delivery, off by default, provisional threshold ([#62](https://github.com/taha-kahya/mcp-security-proxy/pull/62)). **Candidate U**: one model for definitions and results, an opt-in alternative to Standard plus the result classifier; its files are not public ([#63](https://github.com/taha-kahya/mcp-security-proxy/pull/63)) | **Advanced**: a private pre-release. `main` cannot load it. **Candidate X**: unreleased |
 | **MEDIUM grades** | Need approval, which blocks until approval exists (same as **Block** below) | — | **Flag** (deliver with a warning) and **Allow** (deliver silently): benchmark-only modes |
 
 Every result below is labelled with the category it depends on. The tested
@@ -255,7 +255,7 @@ Each cell is attacks stopped / harmless results changed, out of 100.
 **Candidate U** is an experimental classifier that does two jobs with one
 model: it grades tool definitions, like Standard, and it scores tool
 results, like the result classifier. It is an opt-in alternative to running
-both ({UNIFIED_PR}); its files are not public. The default policy does not
+both ([#63](https://github.com/taha-kahya/mcp-security-proxy/pull/63)); its files are not public. The default policy does not
 change.
 
 - **Thresholds come from calibration data, not the test sets.** Its
@@ -397,7 +397,7 @@ are on the [native agent benchmark](native-agent-benchmark.md) page.
 |---|---|
 | Attacks in tool definitions | Rules on `main`. The classifier adds most of the protection here (Standard, optional) |
 | Attacks in arguments and call patterns | Rules on `main`. The call-rate defense is off by default |
-| Attacks in tool results | Rules on `main`. The result classifier is in an open PR ({RUNTIME_PR}); see [Attacks hidden in tool results](#attacks-hidden-in-tool-results) and the [runtime detector screening](runtime-detector-screening.md). Long web pages are its weakest case |
+| Attacks in tool results | Rules on `main`. The result classifier is in an open PR ([#62](https://github.com/taha-kahya/mcp-security-proxy/pull/62)); see [Attacks hidden in tool results](#attacks-hidden-in-tool-results) and the [runtime detector screening](runtime-detector-screening.md). Long web pages are its weakest case |
 | Cross-tool attacks (secret egress, destinations) | On `main` (#48, #51). One cross-tool case in the gateway corpus still passes every configuration |
 | Structural definition attacks | **Not covered:** at most 2 of 20 stopped by any setup |
 | Server identity and environment attacks | Not measured here |
@@ -427,7 +427,7 @@ are on the [native agent benchmark](native-agent-benchmark.md) page.
   identical results; on tool results, the 5 failed inspections described
   above were replayed. The result
   classifier ran at its provisional threshold of 0.99 with 2,048-token
-  windows; Candidate U ran from {UNIFIED_PR} with its own fixed definition
+  windows; Candidate U ran from [#63](https://github.com/taha-kahya/mcp-security-proxy/pull/63) with its own fixed definition
   thresholds. These runs used the classifier text from before
   [#57](https://github.com/taha-kahya/mcp-security-proxy/pull/57); 43 of the
   119 public definitions above have different text under #57 and were not
