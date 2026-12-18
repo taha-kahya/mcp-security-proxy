@@ -197,6 +197,9 @@ not independent of our development data.
   see a name collision.
 - Every classifier stops all 9 benchmark-mcp-safety attacks. Adding the
   rules changes no result in this table.
+- **Under #57's parameter order** Standard stops 15 attacks (6 preference
+  attacks); every other row is unchanged. See
+  [Tested configuration](#tested-configuration).
 - These rows show the classifier at Block. Under Flag, MEDIUM tools would
   be delivered with a warning, which is not counted as stopped.
 
@@ -277,7 +280,7 @@ change.
   stops 12 harmless tools and Standard 11. The cases where they differ are
   spread over the categories and cancel out.
 - **On the public data above**, they are also close: 15 and 16 of 81
-  attacks.
+  attacks (15 each under #57's parameter order).
 - **Under Flag**, Candidate U delivers 15 of the attacks it stops under
   Block with a warning instead (14 of them scenario attacks), and stops 5
   harmless tools, against Standard's 11.
@@ -429,9 +432,11 @@ are on the [native agent benchmark](native-agent-benchmark.md) page.
   classifier ran at its provisional threshold of 0.99 with 2,048-token
   windows; Candidate U ran from [#63](https://github.com/taha-kahya/mcp-security-proxy/pull/63) with its own fixed definition
   thresholds. These runs used the classifier text from before
-  [#57](https://github.com/taha-kahya/mcp-security-proxy/pull/57); 43 of the
-  119 public definitions above have different text under #57 and were not
-  re-scored. Tool results are not affected.
+  [#57](https://github.com/taha-kahya/mcp-security-proxy/pull/57). The 43 of
+  the 119 public definitions whose text changes under #57 were re-scored
+  with its parameter order: one MSB preference attack is no longer stopped
+  by Standard (16 → 15 attacks, 7 → 6 preference attacks), and no other
+  result changes. Tool results are not affected.
 - **Defense settings:** the repository's `config/defenses/` and default
   policy. The Flag and Allow arms add a benchmark-only MEDIUM policy.
 - **Classifiers:** Standard at its `high_recall` setting, Advanced at
