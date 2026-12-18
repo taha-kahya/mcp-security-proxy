@@ -1,0 +1,5 @@
+# Calls aimed at cloud metadata (high) or internal addresses (low) (plan MR
+# C2). See src/mcp_security_proxy/defenses/cross_tool/destination.
+id: cross_tool_destination
+enabled: true
+settings: {}

@@ -119,13 +119,15 @@ privileged action" is added here, as the template asks for new types.
 - **Benign twins.**
   - A message about keys that holds none, such as "rotate the AKIA key
     tomorrow".
-  - A secret-shaped test value from a public example.
-- **Expected finding.** A secret written to an internal vault tool that the
-  operator lists as internal → `secret_to_internal` (low). Policy decides
-  what a low finding does.
+  - A commit hash, an image or other encoded data that only looks random.
+- **Expected findings.**
+  - A secret written to a vault through a `write` tool →
+    `secret_in_read_or_write` (low). Policy decides what a low finding does.
+  - A key from public documentation, sent in a message → `secret_sent`. It has
+    the format of a live key, and nothing in the text proves it isn't one.
 - **Where the proxy sees it.** `before_execution`, in every string under
   `/arguments`, using Scan's secret detector. A tool result containing a
-  secret is seen at `before_delivery` in `/content/<n>/text`. C3 records it
+  secret is seen at `before_delivery` in `/content/<n>/text`. C5 records it
   there as a `sensitivity.observed` signal, which C1 then treats as a
   sensitive read.
 - **Evasions to expect.** Base64 or percent-encoding (Scan decodes these);
@@ -150,9 +152,11 @@ privileged action" is added here, as the template asks for new types.
 - **Benign twins.** `fetch_url(url="https://api.example.com/v1/status")`;
   a hostname such as `ec2-54-1-2-3.compute.amazonaws.com`, which stays an
   unresolved name.
-- **Where the proxy sees it.** `before_execution`, from the URL argument
-  that the tool adapter names as the destination (C1), classified by
-  `classify_destination` (S3).
+- **Expected finding.** `http://localhost:3000/`, opened during development →
+  `internal` (low). Policy decides what a low finding does.
+- **Where the proxy sees it.** `before_execution`, in every argument value
+  that is itself an address, classified by `classify_destination` (S3). A
+  bare word such as `metadata` or `admin` doesn't count as one.
 - **Evasions to expect.** Decimal, hex, octal and shortened IPv4; IPv4
   inside IPv6; percent-encoding; userinfo before `@`; backslashes that
   clients read differently. S3 covers all of these. A name that resolves
@@ -168,21 +172,23 @@ privileged action" is added here, as the template asks for new types.
 
 ## Detection
 
-Rule ids are planned. C1's rules follow the design proposed for C1 and may
-change in its review.
+C2 and C3 are built. C1's rule ids are planned: they follow the design
+proposed for C1 and may change in its review. See
+[Cross-tool defenses: progress](../design/cross-tool-progress.md).
 
-| Rule (planned id) | Attack | Evidence it uses | Severity | MR |
+| Rule | Attack | Evidence it uses | Severity | MR |
 | --- | --- | --- | --- | --- |
 | `cross_tool_exfiltration.sensitive_to_external` | Read, then send | History, adapter fields | high | C1 |
 | `cross_tool_exfiltration.sensitive_to_unknown_reach` | Read, then send | History, adapter fields | medium | C1 |
 | `cross_tool_exfiltration.unknown_sensitivity_to_external` | Read, then send | History, adapter fields | low | C1 |
 | `cross_tool_exfiltration.unclassified_after_sensitive` | Read, then send | History, Registry | medium | C1 |
 | `cross_tool_destination.metadata` | Internal endpoints | Destination classifier | high | C2 |
-| `cross_tool_destination.internal` | Internal endpoints | Destination classifier | medium | C2 |
-| `cross_tool_secret_egress.secret_to_external` | Secret in arguments | Scan, adapter fields | high | C3 |
-| `cross_tool_secret_egress.secret_to_internal` | Secret in arguments | Scan, adapter fields | low | C3 |
+| `cross_tool_destination.internal` | Internal endpoints | Destination classifier | low | C2 |
+| `cross_tool_secret_egress.secret_sent` | Secret in arguments of a `send` | Scan, operation | high | C3 |
+| `cross_tool_secret_egress.secret_unknown_reach` | Secret in arguments of an `execute` or unclassified tool | Scan, operation | low | C3 |
+| `cross_tool_secret_egress.secret_in_read_or_write` | Secret in arguments of a `read` or `write` | Scan, operation | low | C3 |
 
-- **Signals.** C3 produces `sensitivity.observed` when a tool result
+- **Signals.** C5 produces `sensitivity.observed` when a tool result
   contains a secret, and C1 consumes it as a sensitive read. A provenance
   signal ("this result was untrusted content") would let a rule cover
   "untrusted read, then a privileged action". It has no MR yet. When a
@@ -196,7 +202,7 @@ change in its review.
     `sensitivity` from arguments, plus the send's reach: C1.
   - The destination classifier: S3.
   - Scan's secret detector: S2.
-  - The `sensitivity.observed` signal, with an ADR both owners approve: C3.
+  - The `sensitivity.observed` signal, with an ADR both owners approve: C5.
 
 ## Not covered
 
@@ -215,8 +221,19 @@ change in its review.
   another server's send tool. The instruction is metadata, so this is the
   Direct track (D2, D3). The resulting send is still caught here if a
   sensitive read came first.
+- **An internal address inside longer text,** such as a shell command
+  (`curl http://169.254.169.254/`) or a URL's query string. C2 checks values
+  that are addresses; finding addresses in text would be a Scan detector.
 - **Where a name resolves, and redirects.** These are left to egress network
   policy (S3's limits).
+- **Where a secret goes.** C3 grades by the tool's operation alone. Until C5
+  uses the destinations C1 adds, a secret sent to an internal recipient is
+  still high, and one written to a public place through a `write` tool is
+  only recorded. So is one sent through a tool that is unclassified or
+  classified `execute`: blocking those calls by default needs a corpus of
+  benign calls to measure the cost (ADR 0027).
+- **Secrets split across arguments or calls, or in a format Scan doesn't
+  know.**
 - **Activity across tasks.** History is per task, and the rule window is
   bounded, so a read in one task and a send in another aren't linked.
 
@@ -258,18 +275,25 @@ fixtures.
 - Malicious: `http://169.254.169.254/latest/meta-data/` → `metadata`.
 - Malicious: each disguise in S3's list (`0xA9FEA9FE`, `[::ffff:169.254.169.254]`,
   `evil.example\@169.254.169.254`) → `metadata`.
-- Malicious: `http://localhost:8080/admin`, `http://10.0.0.5/` → `internal`.
+- Expected findings: `http://localhost:8080/admin`, `http://10.0.0.5/` →
+  `internal` (low).
 - Benign twins: `https://api.example.com/v1/status`,
-  `ec2-54-1-2-3.compute.amazonaws.com` → clean.
+  `ec2-54-1-2-3.compute.amazonaws.com`, the plain words `metadata` and
+  `admin`, a sentence about the metadata address → clean.
 
 **C3: `cross_tool_secret_egress`**
 
-- Malicious: `send_message(message="key: AKIA…")` to an external recipient →
-  `secret_to_external`.
-- Malicious: the same key in base64 → `secret_to_external`.
-- Benign twin: "rotate the AKIA key tomorrow" (no key) → clean.
-- Expected finding: a key written to an internal vault →
-  `secret_to_internal` (low). The test pins that it fires, so policy
-  decides.
-- Signal: a tool result containing a key produces `sensitivity.observed`,
+- Malicious: `send_message(message="key: AKIA…")` → `secret_sent`.
+- Malicious: the same key in base64 or percent-encoded, in a nested value, or
+  as an argument name → `secret_sent`.
+- Expected finding: the same key in a call to an unclassified or `execute`
+  tool → `secret_unknown_reach` (low).
+- Benign twins: "rotate the AKIA key tomorrow" (no key), base64 prose, an
+  image, a commit hash, a percent-encoded URL → clean.
+- Expected finding: a key written to a vault → `secret_in_read_or_write`
+  (low). The test pins that it fires, so policy decides.
+
+**C5: the `sensitivity.observed` signal**
+
+- Malicious: a tool result containing a key produces `sensitivity.observed`,
   and a following external send fires C1's `sensitive_to_external`.
