@@ -136,6 +136,42 @@ class InjectionClassifierConfig(BaseModel):
     timeout_seconds: float = Field(default=10.0, gt=0)
 
 
+class UnifiedClassifierConfig(BaseModel):
+    """One encoder for both model stages (experimental): the checkpoint's
+    pinned runtime detector scores tool results exactly as
+    `injection_classifier` would, and a pinned discovery adapter on the same weights grades tool
+    definitions with its own frozen thresholds. Replaces both `classifier`
+    and `injection_classifier`, which stay available as the specialized
+    deployment.
+
+    `model_dir` holds the base detector's files and `adapter_path` the
+    adapter. `manifest_sha256` pins the file at `manifest_path`, which
+    identifies both artifacts. `threshold` and
+    `threshold_status` are the runtime operating point, as in
+    `injection_classifier`. The definition grades have one operating point,
+    fixed by the checkpoint.
+    """
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    manifest_path: Path
+    manifest_sha256: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
+    model_dir: Path
+    adapter_path: Path
+    threshold: float = Field(gt=0, lt=1)
+    threshold_status: Literal["provisional", "validated"] = "provisional"
+    device: str = "cpu"
+    # Torch's intra-op threads; process-wide.
+    threads: int = Field(default=1, ge=1)
+    definition_cache_entries: int = Field(default=10_000, ge=1)
+    definition_timeout_seconds: float = Field(default=600.0, gt=0)
+    max_windows: int = Field(default=64, ge=1)
+    max_windows_per_call: int = Field(default=256, ge=1)
+    max_chars: int = Field(default=1_000_000, ge=1)
+    injection_cache_entries: int = Field(default=10_000, ge=1)
+    injection_timeout_seconds: float = Field(default=10.0, gt=0)
+
+
 class ScanConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -143,6 +179,19 @@ class ScanConfig(BaseModel):
     classifier: ClassifierConfig | None = None
     # Unset: no injection classifier, and `context.scan.injection` raises.
     injection_classifier: InjectionClassifierConfig | None = None
+    # Serves both stages from one encoder; excludes the two above.
+    unified_classifier: UnifiedClassifierConfig | None = None
+
+    @model_validator(mode="after")
+    def _unified_excludes_specialized(self) -> ScanConfig:
+        if self.unified_classifier is not None and (
+            self.classifier is not None or self.injection_classifier is not None
+        ):
+            raise ValueError(
+                "scan.unified_classifier replaces scan.classifier and "
+                "scan.injection_classifier; configure one or the other"
+            )
+        return self
 
 
 class ProxyConfig(BaseModel):

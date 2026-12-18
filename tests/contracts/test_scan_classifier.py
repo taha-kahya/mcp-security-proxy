@@ -545,7 +545,11 @@ def test_every_known_checkpoint_pins_its_tokenizer_and_config() -> None:
     for weights, checkpoint in CHECKPOINTS.items():
         assert checkpoint.weights_sha256 == weights
         assert {"config.json", "tokenizer.json", "tokenizer_config.json"} <= set(checkpoint.files)
-        assert set(checkpoint.operating_points) == set(OperatingPoint)
+        # The operating points `scan.classifier.operating_point` can select.
+        assert set(checkpoint.operating_points) == {
+            OperatingPoint.HIGH_RECALL,
+            OperatingPoint.BALANCED,
+        }
 
 
 def test_the_proxy_imports_without_torch() -> None:

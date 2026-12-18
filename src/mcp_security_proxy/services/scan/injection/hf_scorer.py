@@ -7,7 +7,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from .bundles import InjectionLoadError, private_bundle
+from .bundles import Bundle, InjectionLoadError, private_bundle
 from .interfaces import Window
 
 
@@ -67,6 +67,17 @@ class HuggingFaceScorer:
     @property
     def batch_size(self) -> int:
         return self._batch_size
+
+    @property
+    def bundle(self) -> Bundle:
+        return self._bundle
+
+    @property
+    def shared_parts(self) -> tuple[Any, Any]:
+        """The loaded model and tokenizer, for a scorer that reuses this
+        model's weights (the unified classifier). Callers must not modify
+        either: this scorer keeps using them unchanged."""
+        return self._model, self._tokenizer
 
     def windows(self, text: str) -> list[Window]:
         return list(self.iter_windows(text))

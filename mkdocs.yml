@@ -118,6 +118,7 @@ nav:
       - runbooks/scan-classifier.md
       - runbooks/runtime-injection-classifier.md
       - runbooks/gateway-benchmark.md
+      - runbooks/unified-classifier.md
 
 extra_css:
   - assets/site.css
