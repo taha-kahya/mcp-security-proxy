@@ -64,6 +64,7 @@ class InspectionSummary(BaseModel):
     status: str
     finding_rule_ids: tuple[str, ...] = ()
     detail: str | None = None
+    scan_versions: tuple[str, ...] = ()
 
 
 class AuditRecord(BaseModel):

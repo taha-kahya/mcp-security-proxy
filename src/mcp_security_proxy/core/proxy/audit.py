@@ -115,6 +115,7 @@ def inspection_summaries(reports: Iterable[InspectionReport]) -> tuple[Inspectio
             defense_id=report.defense_id,
             defense_version=report.defense_version,
             status=report.status,
+            scan_versions=report.scan_versions,
             finding_rule_ids=tuple(f.rule_id for f in report.result.findings),
             detail=report.result.detail,
         )

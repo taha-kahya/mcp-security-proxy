@@ -23,6 +23,10 @@ class Capability(StrEnum):
     # `scan`. Available only when the operator configured `scan.classifier`,
     # so a defense that needs it fails at startup without one (ADR 0026).
     SCAN_CLASSIFIER = "scan_classifier"
+    # Scan's runtime injection classifier behind `ScanView.injection` (SDK
+    # 1.3), declared alongside `scan`. Available only when the operator
+    # configured `scan.injection_classifier`.
+    SCAN_INJECTION = "scan_injection"
 
 
 @dataclass(frozen=True)

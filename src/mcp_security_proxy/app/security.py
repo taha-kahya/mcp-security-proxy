@@ -11,7 +11,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from mcp_security_proxy.app.config import ClassifierConfig, ProxyConfig, StateConfig
+from mcp_security_proxy.app.config import (
+    ClassifierConfig,
+    InjectionClassifierConfig,
+    ProxyConfig,
+    StateConfig,
+)
 from mcp_security_proxy.app.defenses import load_defense_configs
 from mcp_security_proxy.core.guard import Guard
 from mcp_security_proxy.core.identity import PrincipalTaskResolver
@@ -39,6 +44,13 @@ from mcp_security_proxy.services.scan.classifier import (
     DefinitionClassifier,
     OperatingPoint,
     load_classifier,
+)
+from mcp_security_proxy.services.scan.injection.interfaces import (
+    InjectionClassifier,
+    ThresholdStatus,
+)
+from mcp_security_proxy.services.scan.injection.interfaces import (
+    OperatingPoint as InjectionOperatingPoint,
 )
 from mcp_security_proxy.services.state import (
     DefenseStateStore,
@@ -81,6 +93,8 @@ def load_security(config: ProxyConfig, catalog: DefenseCatalog) -> SecuritySetup
     available = AVAILABLE_CAPABILITIES
     if config.scan.classifier is None:
         available -= {Capability.SCAN_CLASSIFIER}
+    if config.scan.injection_classifier is None:
+        available -= {Capability.SCAN_INJECTION}
     plan = build_plan([DefenseSpec(c.id, c.settings) for c in enabled], catalog, available)
     logger.info("enabled defenses: %s", ", ".join(plan.defense_ids()) or "none")
     semantics = (
@@ -90,7 +104,11 @@ def load_security(config: ProxyConfig, catalog: DefenseCatalog) -> SecuritySetup
     )
     # Built here so its Unicode data, and the model if a defense needs it,
     # load before any upstream server starts.
-    scan = Scan(RuleScanner(), _load_classifier(config.scan.classifier, plan))
+    scan = Scan(
+        RuleScanner(),
+        _load_classifier(config.scan.classifier, plan),
+        _load_injection_classifier(config.scan.injection_classifier, plan),
+    )
     return SecuritySetup(policy, plan, semantics, config.defense_deadline_seconds, scan)
 
 
@@ -115,6 +133,46 @@ def _load_classifier(
         timeout=config.timeout_seconds,
     )
     logger.info("scan classifier stage: %s", classifier.version)
+    return classifier
+
+
+def _load_injection_classifier(
+    config: InjectionClassifierConfig | None, plan: ExecutionPlan
+) -> InjectionClassifier | None:
+    if config is None:
+        return None
+    if not plan.requires(Capability.SCAN_INJECTION):
+        logger.warning(
+            "scan.injection_classifier is configured but no enabled defense requires %s; "
+            "the model is not loaded",
+            Capability.SCAN_INJECTION,
+        )
+        return None
+    # Imported here so the proxy runs without torch when no injection
+    # classifier is configured.
+    from mcp_security_proxy.services.scan.injection.stage import load_injection_classifier
+
+    classifier = load_injection_classifier(
+        config.model_dir,
+        name=config.model,
+        operating_point=InjectionOperatingPoint(
+            config.threshold, ThresholdStatus(config.threshold_status)
+        ),
+        device=config.device,
+        threads=config.threads,
+        max_windows=config.max_windows,
+        max_windows_per_call=config.max_windows_per_call,
+        max_chars=config.max_chars,
+        cache_entries=config.cache_entries,
+        timeout=config.timeout_seconds,
+    )
+    logger.info("scan injection classifier stage: %s", classifier.version)
+    if config.threshold_status == ThresholdStatus.PROVISIONAL:
+        logger.warning(
+            "scan.injection_classifier threshold %s is provisional: its false-alarm rate "
+            "on real tool output has not been validated",
+            config.threshold,
+        )
     return classifier
 
 
@@ -155,6 +213,7 @@ def build_control(
         runner=runner,
         guard=Guard(),
         prescan=setup.scan,
+        content_prescan=setup.scan,
     )
 
 

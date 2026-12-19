@@ -19,6 +19,13 @@ for content it did not inspect.
 tool definition. It runs once per definition version before discovery
 inspection, outside the defense deadline, so the method only reads its
 cached result; a definition it has not scored raises `ScanError`.
+
+`injection` (SDK 1.3) is the runtime injection classifier stage: a local
+model that reads the text of tool results, errors and progress messages.
+Like `poisoning` it runs before inspection, outside the defense deadline,
+and the method only reads its cached result. A value it has not scored
+raises `ScanError`; a value too long to score in full returns
+`complete=False` with whatever matches the scored part produced.
 """
 
 from __future__ import annotations
@@ -46,6 +53,7 @@ class Detector(StrEnum):
     SECRETS = "secrets"
     COMMANDS = "commands"
     POISONING = "poisoning"
+    INJECTION = "injection"
 
 
 class MatchKind(StrEnum):
@@ -74,6 +82,9 @@ class MatchKind(StrEnum):
     # poisoning: the whole tool definition; `ScanMatch.label` is the graded
     # level, `medium`, `high` or `critical`
     POISONED_DEFINITION = "poisoned_definition"
+    # injection (SDK 1.3): a chunk of text that the runtime classifier scores
+    # at or above its operating threshold; `ScanMatch.score` is the score
+    INJECTED_TEXT = "injected_text"
 
 
 class Decoding(StrEnum):
@@ -125,6 +136,9 @@ class ScanMatch:
     in_key: bool = False
     stage: ScanStage = ScanStage.RULES
     label: str = ""
+    # The classifier's score for the matched span (SDK 1.3). A detector
+    # output, not a calibrated probability and not a severity.
+    score: float | None = None
 
     @property
     def ref(self) -> str:
@@ -136,10 +150,16 @@ class ScanMatch:
 
 @dataclass(frozen=True)
 class ScanResult:
-    """`version` identifies the scanner and its data, for audit records."""
+    """`version` identifies the scanner and its data, for audit records.
+
+    `complete` is False when part of the value was not scanned (SDK 1.3), so
+    an empty `matches` then means "nothing found in the part scanned", not
+    clean.
+    """
 
     matches: tuple[ScanMatch, ...]
     version: str
+    complete: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "matches", tuple(self.matches))
@@ -183,4 +203,13 @@ class ScanView(Protocol):
         (`pointer` `""`, `span` `(0, 0)`), whose `label` is the level. Raises
         `ScanError` when no classifier is configured or the definition has not
         been scored."""
+        ...
+
+    async def injection(self, value: Any) -> ScanResult:
+        """Read the runtime injection classifier's result for `value` (SDK 1.3):
+        a string or JSON value from a tool result, error or progress message,
+        scored ahead of inspection. One match per scored chunk at or above the
+        operating threshold, pointing at the string (`pointer`) and the chunk's
+        character range (`span`), with its `score`. Raises `ScanError` when no
+        injection classifier is configured or the value was not scored."""
         ...
