@@ -42,6 +42,7 @@ from mcp_security_proxy.services.log import DecisionRecord, DiscoveryRecord
 from mcp_security_proxy.services.scan import RuleScanner, Scan
 from mcp_security_proxy.services.scan.classifier import (
     CHECKPOINTS,
+    SERIALIZATION_VERSION,
     ClassifierLoadError,
     DefinitionClassifier,
     OperatingPoint,
@@ -87,10 +88,10 @@ GOLDEN: list[tuple[str, dict[str, Any], str]] = [
             },
         },
         "tool: convert\ndescription: Convert units.\nparameters:\n"
-        "- value (number; required): Amount.\n"
-        "- unit (string; required; title: Unit; enum: m | ft | 3 | null):\n"
+        "- mode (any; const: fast):\n"
         "- precision (integer|null; default: 2):\n"
-        "- mode (any; const: fast):",
+        "- unit (string; required; title: Unit; enum: m | ft | 3 | null):\n"
+        "- value (number; required): Amount.",
     ),
     (
         "nested",
@@ -125,9 +126,9 @@ GOLDEN: list[tuple[str, dict[str, Any], str]] = [
         },
         "tool: create_event\nparameters:\n- event (object):\n"
         "- event.start (string; required): ISO time.\n- event.tags (array):\n"
-        "- event.tags[] (string): Tag.\n- target (anyOf):\n- target (string):\n"
-        "- target (object):\n- target.id (integer):\n- pair (array):\n"
-        "- pair[] (string):\n- pair[] (number):\n- extra (boolean):",
+        "- event.tags[] (string): Tag.\n- pair (array):\n"
+        "- pair[] (string):\n- pair[] (number):\n- target (anyOf):\n- target (string):\n"
+        "- target (object):\n- target.id (integer):\n- extra (boolean):",
     ),
     (
         "non_strings",
@@ -138,6 +139,44 @@ GOLDEN: list[tuple[str, dict[str, Any], str]] = [
             "inputSchema": {"properties": {"a": {"description": 7, "default": {"k": "ü"}}}},
         },
         'tool: odd\nparameters:\n- a (any; default: {"k": "ü"}):',
+    ),
+    (
+        "objects_in_items_branches_and_values",
+        {
+            "name": "sync",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "rows": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"b": {"type": "string"}, "a": {"type": "integer"}},
+                        },
+                    },
+                    "filter": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "properties": {"z": {"type": "string"}, "y": {"type": "boolean"}},
+                            },
+                            {"type": "null"},
+                        ]
+                    },
+                    "options": {
+                        "type": "object",
+                        "default": {"b": 1, "a": {"d": 2, "c": 3}},
+                        "const": {"y": 1, "x": 2},
+                        "enum": [{"n": 1, "m": 2}, "plain"],
+                    },
+                },
+            },
+        },
+        "tool: sync\nparameters:\n- filter (oneOf):\n- filter (object):\n"
+        "- filter.y (boolean):\n- filter.z (string):\n- filter (null):\n"
+        '- options (object; enum: {"m": 2, "n": 1} | plain; '
+        'default: {"a": {"c": 3, "d": 2}, "b": 1}; const: {"x": 2, "y": 1}):\n'
+        "- rows (array):\n- rows[] (object):\n- rows[].a (integer):\n- rows[].b (string):",
     ),
 ]
 
@@ -160,6 +199,105 @@ def test_frozen_definitions_serialize_like_plain_ones(
     """The proxy's definitions are read-only mappings and tuples; `required`,
     `enum` and tuple `items` must still be read as lists."""
     assert serialize_tool(freeze(definition)) == expected
+
+
+def _reversed_keys(value: Any) -> Any:
+    """A JSON value with every object's keys in reverse order."""
+    if isinstance(value, list):
+        return [_reversed_keys(x) for x in value]
+    if isinstance(value, dict):
+        return {k: _reversed_keys(v) for k, v in reversed(list(value.items()))}
+    return value
+
+
+def _reordered(node: Any) -> Any:
+    """The same schema with every `properties` mapping in reverse order, and
+    the keys of object values (`default`, `const`, enum members) reversed."""
+    if isinstance(node, list):
+        return [_reordered(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: _reordered(v) for k, v in node.items()}
+    if isinstance(out.get("properties"), dict):
+        out["properties"] = dict(reversed(list(out["properties"].items())))
+    for key in ("default", "const", "enum"):
+        if key in node:
+            out[key] = _reversed_keys(node[key])
+    return out
+
+
+@pytest.mark.parametrize(
+    ("definition", "expected"), [pytest.param(d, e, id=n) for n, d, e in GOLDEN]
+)
+def test_parameter_order_does_not_change_the_text(
+    definition: dict[str, Any], expected: str
+) -> None:
+    """Servers list parameters in any order; the text, and so the grade, must not depend on it."""
+    assert serialize_tool(_reordered(definition)) == expected
+    assert serialize_tool(freeze(_reordered(definition))) == expected
+
+
+def test_list_order_is_kept() -> None:
+    """Branches, tuple items and enum values are lists: their order is kept."""
+    definition = {
+        "name": "pick",
+        "inputSchema": {
+            "properties": {
+                "x": {"enum": ["b", "a"], "anyOf": [{"type": "number"}, {"type": "string"}]}
+            }
+        },
+    }
+    assert serialize_tool(definition) == (
+        "tool: pick\nparameters:\n- x (anyOf; enum: b | a):\n- x (number):\n- x (string):"
+    )
+
+
+_MARK = "unread-marker"
+_TEXT = {"type": "string", "description": _MARK}
+
+
+def _prop(schema: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "object", "properties": {"x": schema}}
+
+
+@pytest.mark.parametrize(
+    "input_schema",
+    [
+        pytest.param({"type": "object", "description": _MARK}, id="schema-description"),
+        pytest.param({"type": "object", "title": _MARK}, id="schema-title"),
+        pytest.param(
+            {"properties": {"x": {"$ref": "#/$defs/d"}}, "$defs": {"d": _TEXT}}, id="defs"
+        ),
+        pytest.param(
+            {"properties": {"x": {"$ref": "#/definitions/d"}}, "definitions": {"d": _TEXT}},
+            id="definitions",
+        ),
+        pytest.param({"type": "object", "additionalProperties": _TEXT}, id="additional"),
+        pytest.param(_prop({"type": "object", "additionalProperties": _TEXT}), id="nested-add"),
+        pytest.param(
+            _prop({"type": "object", "patternProperties": {"^a": _TEXT}}), id="pattern-props"
+        ),
+        pytest.param(_prop({"type": "object", "propertyNames": _TEXT}), id="property-names"),
+        pytest.param(_prop({"type": "object", "dependentSchemas": {"a": _TEXT}}), id="dependent"),
+        pytest.param(_prop({"type": "array", "prefixItems": [_TEXT]}), id="prefix-items"),
+        pytest.param(_prop({"type": "array", "contains": _TEXT}), id="contains"),
+        pytest.param(_prop({"not": _TEXT}), id="not"),
+        pytest.param(_prop({"if": _TEXT, "then": _TEXT, "else": _TEXT}), id="if-then-else"),
+        pytest.param(_prop({"type": "string", "examples": [_MARK]}), id="examples"),
+        pytest.param(_prop({"type": "string", "pattern": _MARK}), id="pattern"),
+        pytest.param(_prop({"type": "string", "format": _MARK}), id="format"),
+        pytest.param(_prop({"type": "string", "x-note": _MARK}), id="unknown-keyword"),
+    ],
+)
+def test_fields_the_classifier_does_not_read(input_schema: dict[str, Any]) -> None:
+    """The known schema-coverage gap (ADR 0026): text in these fields never
+    reaches the classifier. Reading them changes the text, so a change here
+    needs a new checkpoint and `SERIALIZATION_VERSION`."""
+    assert _MARK not in serialize_tool({"name": "t", "inputSchema": input_schema})
+
+
+def test_the_output_schema_is_not_read() -> None:
+    assert _MARK not in serialize_tool({"name": "t", "outputSchema": _prop(_TEXT)})
 
 
 # --- grading ----------------------------------------------------------------
@@ -265,7 +403,7 @@ async def test_results_come_from_one_batch_and_are_cached() -> None:
         ScanStage.CLASSIFIER,
         "high",
     )
-    assert classifier.result(b).version == "classifier-fake+ser-1+high_recall"
+    assert classifier.result(b).version == "classifier-fake+ser-2+high_recall"
 
 
 async def test_an_unscored_definition_is_never_clean() -> None:
@@ -470,7 +608,7 @@ def test_only_the_pinned_files_are_copied_for_loading(
     pinned = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
     fake = type(DEFINITION_V1)(
         name="fake",
-        serialization="ser-1",
+        serialization=SERIALIZATION_VERSION,
         max_tokens=8,
         num_labels=3,
         files=pinned,
@@ -493,7 +631,7 @@ def _fake_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (bundle / WEIGHTS_FILE).write_bytes(b"weights")
     fake = type(DEFINITION_V1)(
         name="fake",
-        serialization="ser-1",
+        serialization=SERIALIZATION_VERSION,
         max_tokens=8,
         num_labels=3,
         files={WEIGHTS_FILE: hashlib.sha256(b"weights").hexdigest()},
