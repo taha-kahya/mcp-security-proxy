@@ -1,0 +1,11 @@
+# Tool output that Scan's runtime injection classifier scores at or above
+# its operating threshold (ADR 0030). Needs `scan.injection_classifier` in
+# the proxy config and the classifier extra (`uv sync --extra classifier`);
+# enabled without it, the proxy refuses to start (`scan_injection`
+# unavailable). `severity` is the enforcement class of a hit, not a grade of
+# harm; the reference policy blocks high.
+# See src/mcp_security_proxy/defenses/indirect/result_classifier.
+id: indirect_result_classifier
+enabled: false
+settings:
+  severity: high

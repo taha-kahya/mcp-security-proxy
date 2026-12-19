@@ -1,5 +1,5 @@
 """The `ScanView` defenses receive: the rule stage, plus the classifier
-stage when the operator configured one (ADR 0025, ADR 0026)."""
+stages the operator configured (ADR 0025, ADR 0026, ADR 0030)."""
 
 from __future__ import annotations
 
@@ -9,13 +9,20 @@ from typing import Any
 
 from mcp_security_proxy.sdk import ScanResult
 from mcp_security_proxy.services.scan.classifier.stage import DefinitionClassifier
+from mcp_security_proxy.services.scan.injection.interfaces import InjectionClassifier
 from mcp_security_proxy.services.scan.scanner import RuleScanner
 
 
 class Scan:
-    def __init__(self, rules: RuleScanner, classifier: DefinitionClassifier | None = None) -> None:
+    def __init__(
+        self,
+        rules: RuleScanner,
+        classifier: DefinitionClassifier | None = None,
+        injection_classifier: InjectionClassifier | None = None,
+    ) -> None:
         self._rules = rules
         self._classifier = classifier
+        self._injection = injection_classifier
 
     async def hidden(self, value: Any) -> ScanResult:
         return await self._rules.hidden(value)
@@ -43,6 +50,11 @@ class Scan:
             return await self._rules.poisoning(definition)
         return self._classifier.result(definition)
 
+    async def injection(self, value: Any) -> ScanResult:
+        if self._injection is None:
+            return await self._rules.injection(value)
+        return self._injection.result(value)
+
     def prepared(
         self, definitions: Iterable[Mapping[str, Any]]
     ) -> AbstractAsyncContextManager[None]:
@@ -51,3 +63,10 @@ class Scan:
         if self._classifier is None:
             return nullcontext()
         return self._classifier.prepared(definitions)
+
+    def prepared_values(self, values: Iterable[Any]) -> AbstractAsyncContextManager[None]:
+        """Run the injection classifier ahead of delivery inspection, and keep
+        its scores readable for the block; a no-op without one."""
+        if self._injection is None:
+            return nullcontext()
+        return self._injection.prepared(values)

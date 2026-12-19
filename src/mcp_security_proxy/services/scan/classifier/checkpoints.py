@@ -17,6 +17,12 @@ another one. The two operating points share the gate and differ in the
 high and critical cuts: `high_recall` (the default) favours grading
 poisoned tools high or critical, at the cost of grading more medium tools
 high; `balanced` grades fewer tools high.
+
+A checkpoint whose thresholds were fitted as order statistics of a
+calibration set uses `strict` thresholds: a score must exceed each one, so
+the calibration item sitting exactly on a threshold is not flagged
+(`s0 > gate`, `s2 > critical`, `s1 > high`). Such a checkpoint has the
+single operating point `calibrated`.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ CutScores = tuple[float, float, float]
 class OperatingPoint(StrEnum):
     HIGH_RECALL = "high_recall"
     BALANCED = "balanced"
+    CALIBRATED = "calibrated"
 
 
 @dataclass(frozen=True)
@@ -39,6 +46,8 @@ class Thresholds:
     gate: float
     high: float
     critical: float
+    # True: a score must exceed a cut, not just reach it.
+    strict: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +100,12 @@ def grade(scores: CutScores, thresholds: Thresholds) -> str | None:
     s0, s1, s2 = scores
     if s0 <= thresholds.gate:
         return None
+    if thresholds.strict:
+        if s2 > thresholds.critical:
+            return "critical"
+        if s1 > thresholds.high:
+            return "high"
+        return "medium"
     if s2 >= thresholds.critical:
         return "critical"
     if s1 >= thresholds.high:

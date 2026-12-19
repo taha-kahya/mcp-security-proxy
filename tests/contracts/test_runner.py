@@ -26,6 +26,7 @@ from mcp_security_proxy.sdk import (
     HistorySnapshot,
     InspectionStatus,
     Result,
+    ScanResult,
     Severity,
     Signal,
     Stage,
@@ -191,10 +192,16 @@ async def test_using_an_undeclared_capability_fails_the_inspection() -> None:
 
 
 async def test_scan_is_granted_only_to_defenses_that_declare_it() -> None:
-    scanning = ScriptedDefense("scanning", capabilities=frozenset({Capability.SCAN}))
+    async def normalize(event: Event, context: Context) -> Result:
+        assert await context.scan.skeleton("text") == "text"
+        assert await context.scan.skeletons(["text"]) == {"text": "text"}
+        return Result.completed()
+
+    scanning = ScriptedDefense("scanning", normalize, capabilities=frozenset({Capability.SCAN}))
     plain = ScriptedDefense("plain")
-    await _inspect(_runner(scanning, plain))
-    assert scanning.seen_contexts[0].scan is SCAN
+    reports = await _runner(scanning, plain).inspect(make_event(), _scope())
+    assert all(report.status == InspectionStatus.COMPLETED for report in reports)
+    assert all(report.scan_versions == () for report in reports)
     assert plain.seen_contexts[0].grants.scan is None
 
 
@@ -325,3 +332,81 @@ async def test_context_carries_trusted_scope_and_own_private_state() -> None:
     assert context.state_version == 7
     assert context.private_state.get("seen") == VersionedValue(1, ["x"])
     assert context.history.version == 7
+
+
+class VersionedScan(FakeScan):
+    async def poisoning(self, definition: Mapping[str, Any]) -> ScanResult:
+        return ScanResult((), definition["name"])
+
+
+async def test_defenses_in_one_inspection_keep_scan_versions_separate() -> None:
+    def scanning(name: str) -> ScriptedDefense:
+        async def inspect(event: Event, context: Context) -> Result:
+            await context.scan.poisoning({"name": name})
+            return Result.completed()
+
+        return ScriptedDefense(name, inspect, capabilities=frozenset({Capability.SCAN}))
+
+    contexts = ContextFactory(DefenseStateStore(InMemoryStateStore()), VersionedScan())
+    runner = Runner(_plan(scanning("first"), scanning("second")), contexts)
+    reports = await runner.inspect(make_event(), _scope())
+    assert all(report.status == InspectionStatus.COMPLETED for report in reports)
+    assert {report.defense_id: report.scan_versions for report in reports} == {
+        "first": ("first",),
+        "second": ("second",),
+    }
+
+
+async def test_scan_error_records_no_version() -> None:
+    async def inspect(event: Event, context: Context) -> Result:
+        await context.scan.injection("unscored")
+        return Result.completed()
+
+    defense = ScriptedDefense("scanning", inspect, capabilities=frozenset({Capability.SCAN}))
+    contexts = ContextFactory(DefenseStateStore(InMemoryStateStore()), FakeScan(unscored=True))
+    [report] = await Runner(_plan(defense), contexts).inspect(make_event(), _scope())
+    assert report.status == InspectionStatus.FAILED
+    assert report.result.detail == "raised ScanError"
+    assert report.scan_versions == ()
+
+
+async def test_deadline_preserves_completed_scan_version() -> None:
+    async def inspect(event: Event, context: Context) -> Result:
+        await context.scan.instructions("ok")
+        await anyio.sleep_forever()
+
+    defense = ScriptedDefense("scanning", inspect, capabilities=frozenset({Capability.SCAN}))
+    [report] = await _runner(defense).inspect(make_event(), _scope())
+    assert report.status == InspectionStatus.FAILED
+    assert report.result.detail == "deadline exceeded"
+    assert report.scan_versions == (SCAN.version,)
+
+
+async def test_concurrent_evaluations_keep_scan_versions_separate() -> None:
+
+    both_scanned = anyio.Event()
+    first_scanned = anyio.Event()
+
+    async def inspect(event: Event, context: Context) -> Result:
+        await context.scan.poisoning(event.payload)
+        if event.payload["name"] == "first":
+            first_scanned.set()
+            await both_scanned.wait()
+        else:
+            both_scanned.set()
+        return Result.completed()
+
+    defense = ScriptedDefense("scanning", inspect, capabilities=frozenset({Capability.SCAN}))
+    contexts = ContextFactory(DefenseStateStore(InMemoryStateStore()), VersionedScan())
+    runner = Runner(_plan(defense), contexts)
+
+    async def check(name: str) -> None:
+        [report] = await runner.inspect(make_event(payload={"name": name}), _scope())
+        assert report.status == InspectionStatus.COMPLETED
+        assert report.scan_versions == (name,)
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(check, "first")
+        with anyio.fail_after(2):
+            await first_scanned.wait()
+        await check("second")

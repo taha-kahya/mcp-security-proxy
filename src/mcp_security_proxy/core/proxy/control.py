@@ -5,9 +5,9 @@ History), runs the Runner, commits the signals and private-state changes
 the defenses proposed, and asks Guard for a decision. It never dispatches
 anything; the orchestrator does that with what this returns.
 
-Every method except `serialized` must be called while holding
-`serialized(principal)`, so that deciding a call and reserving it in
-History happen against the same history, even under concurrent calls.
+Callers serialize discovery and hold `serialized(principal)` across
+authorization and reservation so both see the same history. Delivery
+reviews acquire the lock themselves after preparing the message text.
 
 Before definitions are inspected, `prescan` (Scan's classifier stage, ADR
 0026) scores them outside the defense deadline, so a defense only reads the
@@ -47,6 +47,7 @@ from mcp_security_proxy.sdk import (
     Stage,
     ToolDefinition,
     ToolId,
+    delivery_texts,
 )
 from mcp_security_proxy.services.history import History
 from mcp_security_proxy.services.policy import PolicySnapshot, PrincipalPolicy
@@ -65,6 +66,15 @@ class DefinitionPrescan(Protocol):
     def prepared(
         self, definitions: Iterable[Mapping[str, Any]]
     ) -> AbstractAsyncContextManager[None]: ...
+
+
+class ContentPrescan(Protocol):
+    """Work done on a delivered message's text before it is inspected (Scan's
+    injection classifier, ADR 0030); its results stay readable until the
+    block exits. Must not raise for a failed scan: a value left unscored is
+    reported by the defense that reads it as failed."""
+
+    def prepared_values(self, values: Iterable[Any]) -> AbstractAsyncContextManager[None]: ...
 
 
 @dataclass(frozen=True)
@@ -124,6 +134,7 @@ class ProxyControl:
         guard: Guard,
         locks: TaskLocks | None = None,
         prescan: DefinitionPrescan | None = None,
+        content_prescan: ContentPrescan | None = None,
     ) -> None:
         self._policy = policy
         self._tasks = tasks
@@ -134,6 +145,7 @@ class ProxyControl:
         self._guard = guard
         self._locks = locks or TaskLocks()
         self._prescan = prescan
+        self._content_prescan = content_prescan
         # Keyed by (task, tool, tool definition version, policy version). A
         # repeat `discover`/`authorize_call` for the same combination (one
         # `tools/list` inspects every visible tool; a call re-checks its
@@ -255,6 +267,10 @@ class ProxyControl:
     async def review_result(
         self, authorization: CallAuthorization, result: types.CallToolResult
     ) -> DeliveryReview:
+        """Review a tool result before delivery.
+
+        Callers must not hold `serialized(principal)`. This method acquires it internally.
+        """
         return await self._review_delivery(
             authorization,
             lambda routed, action: delivery_event(
@@ -265,7 +281,10 @@ class ProxyControl:
     async def review_error(
         self, authorization: CallAuthorization, error: types.ErrorData
     ) -> DeliveryReview:
-        """An upstream JSON-RPC error goes through delivery inspection too (I3)."""
+        """An upstream JSON-RPC error goes through delivery inspection too (I3).
+
+        Callers must not hold `serialized(principal)`. This method acquires it internally.
+        """
         return await self._review_delivery(
             authorization,
             lambda routed, action: error_event(
@@ -276,7 +295,10 @@ class ProxyControl:
     async def review_progress(
         self, authorization: CallAuthorization, progress: float, total: float | None, message: str
     ) -> DeliveryReview:
-        """A progress message goes through delivery inspection before it is relayed (I3)."""
+        """A progress message goes through delivery inspection before it is relayed (I3).
+
+        Callers must not hold `serialized(principal)`. This method acquires it internally.
+        """
         return await self._review_delivery(
             authorization,
             lambda routed, action: progress_event(
@@ -300,31 +322,37 @@ class ProxyControl:
         if definition is None:
             raise RuntimeError(f"no definition for {routed.tool_id} to review its result against")
         event = build(routed, action)
-        reports = await self._inspect(
-            event, authorization.principal, authorization.task, policy, definition
-        )
-        return DeliveryReview(self._guard.review(policy, reports), reports, inspected=True)
+        # Only scoring is independent of task state. Pin its evidence while
+        # waiting for the lock and through the snapshot, inspection and commit.
+        async with self._prepared_content(event), self.serialized(authorization.principal):
+            reports = await self._inspect(
+                event, authorization.principal, authorization.task, policy, definition
+            )
+            return DeliveryReview(self._guard.review(policy, reports), reports, inspected=True)
 
     async def inspect_instructions(self, server_id: str, text: str) -> tuple[InspectionReport, ...]:
         """A server's `initialize` instructions, inspected once at startup (I4).
 
         They reach every agent, so they are inspected as the proxy's own
-        startup principal rather than any agent's.
+        startup principal rather than any agent's. Callers must not hold
+        `serialized(STARTUP_PRINCIPAL)`. This method acquires it internally.
         """
         if not self._runner.applies_to(Stage.BEFORE_DELIVERY):
             return ()
         principal = STARTUP_PRINCIPAL
         policy, task = self._policy.for_principal(principal), self._tasks.task_for(principal)
-        scope = InspectionScope(
-            principal=principal,
-            task=task,
-            policy=policy,
-            registry=self._registry,
-            history=await self._history.snapshot(task),
-        )
-        reports = await self._runner.inspect(instructions_event(server_id, text), scope)
-        await self._commit(task, reports)
-        return reports
+        event = instructions_event(server_id, text)
+        async with self._prepared_content(event), self.serialized(principal):
+            scope = InspectionScope(
+                principal=principal,
+                task=task,
+                policy=policy,
+                registry=self._registry,
+                history=await self._history.snapshot(task),
+            )
+            reports = await self._runner.inspect(event, scope)
+            await self._commit(task, reports)
+            return reports
 
     async def _inspect_definition(
         self,
@@ -369,6 +397,13 @@ class ProxyControl:
         if self._prescan is None or not self._runner.applies_to(Stage.DISCOVERY):
             return nullcontext()
         return self._prescan.prepared([d.definition for d in definitions])
+
+    def _prepared_content(self, event: Event) -> AbstractAsyncContextManager[None]:
+        if self._content_prescan is None:
+            return nullcontext()
+        return self._content_prescan.prepared_values(
+            text.value for text in delivery_texts(event.content).texts
+        )
 
     def _cacheable(self, reports: Iterable[InspectionReport]) -> bool:
         """A failed inspection may be transient (a timeout, a raised error),

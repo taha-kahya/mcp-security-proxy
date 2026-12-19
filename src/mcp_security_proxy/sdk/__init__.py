@@ -20,6 +20,11 @@ from mcp_security_proxy.sdk.capabilities import (
 )
 from mcp_security_proxy.sdk.context import CapabilityNotGrantedError, Context, Grants
 from mcp_security_proxy.sdk.defense import DEFENSE_ENTRY_POINT_GROUP, Defense, DefenseFactory
+from mcp_security_proxy.sdk.delivery import (
+    DeliveryText,
+    DeliveryTexts,
+    delivery_texts,
+)
 from mcp_security_proxy.sdk.destinations import (
     Destination,
     DestinationKind,
@@ -110,6 +115,9 @@ __all__ = [
     "Provenance",
     "RegistryView",
     "Result",
+    "DeliveryText",
+    "DeliveryTexts",
+    "delivery_texts",
     "ScanError",
     "ScanLimitError",
     "ScanMatch",

@@ -2,8 +2,8 @@
 
 For every call, under the task's lock: authorize it (inspection plus Guard),
 record the decision, and either answer with a denial or reserve the
-operation in History. Then, outside the lock: dispatch upstream, record the
-outcome, inspect the result, and release or withhold it. The orchestrator
+operation in History. Dispatch, settlement and content scoring run outside
+the lock. Control reacquires it for delivery inspection. The orchestrator
 holds no policy rules and no detection logic of its own; it coordinates the
 modules that do, and it is the only place that dispatches upstream.
 """
@@ -240,8 +240,7 @@ class ProxyOrchestrator:
         """Inspect a result before it reaches the agent. Withholding it does
         not undo the call, and the response says so."""
         with _state_required():
-            async with self._control.serialized(authorization.principal):
-                review = await self._control.review_result(authorization, result)
+            review = await self._control.review_result(authorization, result)
         if review.inspected:
             await self._record_or_refuse(delivery_record(authorization, review))
         if not review.releases_result:
@@ -253,8 +252,7 @@ class ProxyOrchestrator:
         inspection releases it, otherwise one that keeps its code but not its
         text (I3). Withholding it does not undo the call."""
         with _state_required():
-            async with self._control.serialized(authorization.principal):
-                review = await self._control.review_error(authorization, exc.error)
+            review = await self._control.review_error(authorization, exc.error)
         if review.inspected:
             await self._record_or_refuse(delivery_record(authorization, review))
         if review.releases_result:
@@ -268,10 +266,7 @@ class ProxyOrchestrator:
             return None
 
         async def review(progress: float, total: float | None, message: str) -> bool:
-            async with self._control.serialized(authorization.principal):
-                result = await self._control.review_progress(
-                    authorization, progress, total, message
-                )
+            result = await self._control.review_progress(authorization, progress, total, message)
             if result.inspected:
                 await self._audit.write(delivery_record(authorization, result))
             return result.releases_result

@@ -96,6 +96,8 @@ class DefinitionClassifier:
                 f"{checkpoint.name} was trained on {checkpoint.serialization}, "
                 f"this proxy serializes {SERIALIZATION_VERSION}"
             )
+        if not math.isfinite(timeout):
+            raise ValueError("definition timeout must be finite")
         self._scorer = scorer
         self._thresholds = checkpoint.operating_points[operating_point]
         self._cache: LruCache[_Graded] = LruCache(cache_entries)
