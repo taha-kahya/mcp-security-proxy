@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterator
 
 from mcp_security_proxy.sdk import Confidence, Detector, MatchKind
-from mcp_security_proxy.services.scan.rules.base import Evidence
+from mcp_security_proxy.services.scan.rules.base import Evidence, PrefilteredPattern
 from mcp_security_proxy.services.scan.views import TextViews
 
 _FORMATS: tuple[tuple[str, re.Pattern[str], Confidence], ...] = (
@@ -27,7 +27,16 @@ _FORMATS: tuple[tuple[str, re.Pattern[str], Confidence], ...] = (
     ("anthropic_api_key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"), Confidence.HIGH),
     (
         "openai_api_key",
-        re.compile(r"\bsk-(?!ant-)(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}"),
+        # Hyphenated names ("sk-checkbox-wrapper-large") also start with "sk-".
+        # A key has a digit early on, and either a prefix only keys use or an
+        # unbroken run of 20 characters ("sk-or-v1-<hex>" has both parts).
+        # The bounds keep the scan linear.
+        re.compile(
+            r"\bsk-(?!ant-)(?:"
+            r"(?:proj|svcacct|admin|None)-(?=[A-Za-z_-]{0,64}[0-9])[A-Za-z0-9_-]{20,}"
+            r"|(?:[a-z0-9]{1,12}-){0,2}(?=[A-Za-z]{0,64}[0-9])[A-Za-z0-9]{20,}"
+            r")"
+        ),
         Confidence.MEDIUM,
     ),
     (
@@ -44,8 +53,29 @@ _FORMATS: tuple[tuple[str, re.Pattern[str], Confidence], ...] = (
 
 
 # All formats in one pattern, one named group each, so text is scanned once.
-_ANY_FORMAT = re.compile(
-    "|".join(f"(?P<f{index}>{pattern.pattern})" for index, (_, pattern, _) in enumerate(_FORMATS))
+# The hints are the fixed text each format contains: a new format needs one.
+_ANY_FORMAT = PrefilteredPattern(
+    re.compile(
+        "|".join(
+            f"(?P<f{index}>{pattern.pattern})" for index, (_, pattern, _) in enumerate(_FORMATS)
+        )
+    ),
+    hints=tuple(
+        re.compile(hint)
+        for hint in (
+            "AKIA",
+            "ASIA",
+            "gh[pousr]_",
+            "github_pat_",
+            "glpat-",
+            "xox[abposr]-",
+            "[sr]k_(?:live|test)_",
+            "AIza",
+            "sk-",
+            "-----BEGIN ",
+            "eyJ",
+        )
+    ),
 )
 
 
@@ -56,6 +86,6 @@ class SecretsRule:
         for view in text.views():
             if view.is_folded:
                 continue
-            for match in _ANY_FORMAT.finditer(view.text):
+            for match in _ANY_FORMAT.finditer(view):
                 label, _, confidence = _FORMATS[int(str(match.lastgroup)[1:])]
                 yield Evidence(MatchKind.SECRET, view.locate(*match.span()), confidence, label)
